@@ -7,6 +7,10 @@ XML DDI Codebook (2.6, 2.5, 2.1), les formats DDI Lifecycle en export seule
 (3.3 XML et 4.0 JSON), le fonctionnement du registre de champs, et l'ajout d'un
 nouveau champ de métadonnées sans casser la sortie DDI.
 
+Les raisons des choix de conversion — ce qui est replié dans un autre élément,
+ce qui est écarté et pourquoi — sont documentées séparément dans
+[`DDI-mapping.fr.md`](DDI-mapping.fr.md).
+
 ## Vue d'ensemble
 
 FLUVIAL stocke les métadonnées d'enquête sous la forme d'un **objet JSON plat**
@@ -522,6 +526,7 @@ L'import n'est pas l'inverse parfait de l'export. Limites connues :
 - Générateur Lifecycle 3.3 : `lib/ddiLifecycle33.ts`
 - Générateur Lifecycle 4.0 : `lib/ddiLifecycle40.ts`
 - Importeur : `lib/ddiImport.ts`
+- Choix de conversion : [`DDI-mapping.fr.md`](DDI-mapping.fr.md)
 - Questionnaire : `data/survey-template.json`
 - Réponses stockées : `data/responses/<token>/responses.json`
 - Interface d'administration : `app/admin/page.tsx`

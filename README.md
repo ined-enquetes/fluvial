@@ -134,7 +134,7 @@ The admin interface can generate a DDI export on demand from the stored JSON met
 
 Each instance also has an **Importer un DDI** button. Importing a DDI Codebook 2.6, 2.5 or 2.1 file replaces the instance metadata with the values found in the XML. Some FLUVIAL-specific information cannot be represented in DDI (for example numeric controlled-vocabulary codes or application-only fields), so import is best-effort. The instance logo file is preserved because it is an application asset rather than study metadata. DDI Lifecycle exports (3.3 and 4.0) are export-only for now.
 
-For the full DDI workflow, the field registry and validation steps, see [`docs/DDI.md`](docs/DDI.md) (English) or [`docs/DDI.fr.md`](docs/DDI.fr.md) (français).
+For the full DDI workflow, the field registry and validation steps, see [`docs/DDI.md`](docs/DDI.md) (English) or [`docs/DDI.fr.md`](docs/DDI.fr.md) (français). The reasons behind each conversion choice are documented in [`docs/DDI-mapping.md`](docs/DDI-mapping.md) and [`docs/DDI-mapping.fr.md`](docs/DDI-mapping.fr.md).
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 

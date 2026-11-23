@@ -7,6 +7,10 @@ Codebook XML (2.6, 2.5, 2.1), the export-only DDI Lifecycle formats (3.3 XML and
 4.0 JSON), how the field registry works, and how to add a new metadata field
 without breaking the DDI output.
 
+The reasons behind the conversion choices — what is folded into another
+element, what is dropped and why — are documented separately in
+[`DDI-mapping.md`](DDI-mapping.md).
+
 ## Overview
 
 FLUVIAL stores survey metadata as a **flat JSON object** in
@@ -499,6 +503,7 @@ Import is not a perfect inverse of export. Known limitations:
 - Lifecycle 3.3 generator: `lib/ddiLifecycle33.ts`
 - Lifecycle 4.0 generator: `lib/ddiLifecycle40.ts`
 - Importer: `lib/ddiImport.ts`
+- Conversion choices: [`DDI-mapping.md`](DDI-mapping.md)
 - Questionnaire: `data/survey-template.json`
 - Stored responses: `data/responses/<token>/responses.json`
 - Admin UI: `app/admin/page.tsx`
