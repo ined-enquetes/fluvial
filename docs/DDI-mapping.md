@@ -30,6 +30,8 @@ names. Three generators produce five DDI versions:
 | Keep both French and English source keys (`dataAppr`, `analyUnit`/`anlyUnit`…) | One canonical key | Existing instances must keep exporting unchanged |
 | Lifecycle is export-only | Import both models | The stored JSON is flat; the Codebook importer is the established round-trip |
 | Split `dataKind` into several Lifecycle values | Keep one string | `KindOfData` is repeatable and vocabulary-backed |
+| Validate Codebook 2.6/2.5 against the CESSDA profile with the `STANDARD` gate | Treat schema validity as sufficient | The profile encodes CESSDA requirements the XSD cannot express |
+| Keep CMV advisory until the source fields exist | Fail CI on every profile violation | Filling missing nodes with constants would make the metadata untrue |
 
 ## 1. Source model and text handling
 
@@ -142,11 +144,15 @@ producing a half-valid document.
   distributor `ID` attribute is only emitted when the value is a valid NCName
   (`xs:ID`); an invalid ID is moved to `abbr` when no abbreviation is already
   present.
-- The metadata language is fixed to `fr` in the mapping file and used for
-  `xml:lang`, the 4.0 `Lang` property and every generated label. It is not read
-  from the responses: the questionnaire, its answers and the generated role
-  labels are French, and mixing languages inside one document would be
-  misleading.
+- The metadata language comes from the `lang` answer, then from the
+  questionnaire language (`fr.json` → `fr`), then from the mapping file. It is
+  used for `xml:lang`, the 4.0 `Lang` property and every generated label.
+  `parTitl` is the exception: it always carries the other language, because a
+  parallel title is written in another language. `altTitl` is a short or
+  alternate name (an acronym, for example), so it carries no `xml:lang` and
+  no 4.0 `@language`. Generated role labels and the holdings labels are still
+  French, so an English instance mixes languages; that is a known limit of
+  the current templates.
 
 ## 4. Titles, people and citation
 
@@ -154,7 +160,8 @@ producing a half-valid document.
   `fallbackTitle`), then `Étude sans titre`. An export always has a title.
 - `subTitl`, `altTitl` and `parTitl` are distinct in Codebook. Lifecycle has a
   single `AlternateTitle` list, so the alternate and parallel titles are both
-  emitted there, alternate first.
+  emitted there, alternate first. The parallel title carries a language other
+  than the study title; the alternate title is language-neutral.
 - Authors become `Creator` (Codebook `AuthEnty`). Referents and the metadata
   team are also exported as people: in Codebook, referents are `othId` with
   `role="Ingénieur référent"` (which is exactly what the importer recognises),
@@ -194,11 +201,14 @@ producing a half-valid document.
   merged, INED first, and the original order is preserved. Merging is
   deliberate: inventing a vocabulary URI for the INED facet would assert a
   controlled vocabulary that does not exist.
-- Countries are stored as labels (`France`), not codes. Lifecycle emits a
-  descriptive spatial coverage (`geogCover`, plus `Pays : …`) and only writes
-  `CountryCode`/`countryCode` for values that already look like ISO codes
-  (`^[A-Z]{2,3}$|^\d{3}$`). Guessing a code from a label would be an
-  unreviewable interpretation; the label itself is never dropped.
+- Countries are stored as labels (`France`), not codes, because the `nation`
+  question loads the CESSDA `CountryNamesAndCodes` vocabulary.
+  `lib/ddiCountryCodes.ts` is generated from that same vocabulary and resolves
+  the label to its ISO 3166-1 code, which Codebook writes as `nation/@abbr`
+  and Lifecycle as `CountryCode`/`countryCode`. Values that are already codes
+  pass through; unknown labels are left without a code, never guessed. The
+  descriptive spatial coverage (`geogCover`, plus `Pays : …`) always keeps the
+  label.
 - The universe is always emitted in Lifecycle, even when `universe` is empty.
   The universe is where Lifecycle expects the population, geography and time
   periods to live, and the 3.3 study unit is expected to reference one;
@@ -237,10 +247,13 @@ SurveyJS group with attributes (`timePrd@start`, `collDate@event`…).
   reduced to a `Date` (calendar day); unparseable values are dropped rather
   than written as invalid dates. DDI 3.3 receives the ISO spelling of the same
   value, so both versions carry the same date.
-- **Codebook** keeps human-readable dates: a range is written as
-  `start — end`; `timePrd` also carries `event` and `cycle` attributes,
-  `collDate` only `cycle`, and a direct value becomes the element text. This is
-  why the importer splits on `-`, `–` and `—`.
+- **Codebook** keeps human-readable dates and adds the attributes the CESSDA
+  profile asks for. `timePrd` carries `event` and `cycle` and keeps a range as
+  `start — end`. `collDate` is different: a range becomes two nodes,
+  `event="start"` and `event="end"`, a single date gets `event="single"`, and
+  `@date` is added when the value is a YYYY, YYYY-MM or YYYY-MM-DD date.
+  `prodDate` and `distDate` also carry `@date`. The importer still splits a
+  textual range on `-`, `–` and `—`, and reads `@date` and `@event` back.
 
 ## 7. Method and collection events
 
@@ -428,7 +441,7 @@ instead of relying on manual spot checks.
 | Only the first affiliation is exported in Lifecycle | Additional affiliations are lost there | `Affiliation` is single-valued |
 | Version statements other than the numeric ID are not serialised in Lifecycle | Version dates and change notes appear only in Codebook | The object `Version` must stay usable in a URN |
 | Only one of `distDate`/`prodDate` is exported in Lifecycle | The second publication date is lost there | A citation has one publication date |
-| Country codes are heuristic | Only code-like values become `CountryCode` | The source stores labels, not codes |
+| Unknown country labels have no code | No `CountryCode`/`abbr` is written for them | The label is kept, but a code cannot be invented |
 | `dataKind` differs between families | Codebook keeps one string, Lifecycle splits it | Codebook has one descriptive element |
 | File metadata is summarised in Lifecycle | File details and file version statements are textual or absent | No file object in the exported subset |
 | Unparseable dates are dropped in Lifecycle | Some values disappear from Lifecycle exports | Writing a non-date is worse; Codebook keeps the raw text |
@@ -438,3 +451,59 @@ These limits are preferable to inventing identifiers, vocabularies or
 structures that the source data cannot support: an export that is valid,
 deterministic and honest about its provenance is easier to consume and to
 maintain than one that guesses.
+
+## 14. Validation and CESSDA profile conformance
+
+Two different questions are asked of an export, and they are kept separate.
+
+**Is the file well-formed and schema-valid?** The generators target the
+official DDI schemas, and CI proves it: `xmllint` for Codebook 2.6, 2.5, 2.1 and
+Lifecycle 3.3, `ajv-cli` for Lifecycle 4.0. A schema-valid document can still be
+semantically thin, but it cannot break a consumer's parser.
+
+**Does the document satisfy the CESSDA Data Catalogue profile?** That profile
+is a set of XPath constraints on top of the schema: `IDNo` must carry an
+`agency`, `holdings` needs a `URI`, a `distrbtr` is mandatory, an `abstract`
+is mandatory, text nodes need `xml:lang`, date nodes need `@date` and
+`@event`. CESSDA publishes the profile as a CMV profile and runs it at
+<https://cmv.cessda.eu> with gates from `BASIC` to `STRICT`.
+
+The application validates with the **`STANDARD` gate**, which is the first gate
+that also reports recommended nodes. Two choices follow from that:
+
+- **Validate in the application, not only in CI.** Export is an administrative
+  action, so the person exporting should see the verdict next to the instance
+  rather than discover it in a build log. The XML is generated in memory and
+  posted to CMV, so nothing is written to disk and no public URL is needed.
+- **Only 2.6 and 2.5 are offered.** CESSDA publishes no profile for DDI 2.1 and
+  none for Lifecycle 3.3/4.0. Inventing a local profile would measure our own
+  choices, not CESSDA conformance, so the button is hidden for those versions
+  and the schema check remains the only gate there.
+
+The CI job is deliberately **advisory**: it fails when the API is unreachable,
+but publishes profile violations in the job summary instead of failing the
+build. The reason is honest scope. The generated documents are schema-valid,
+and the technical attributes the profile asks for are now derived from the
+answers. What remains is source data, not a generator bug:
+
+| Remaining profile node | Why it is not fabricated |
+| --- | --- |
+| `concept` under `anlyUnit`, `timeMeth`, `sampProc`, `collMode` | The CESSDA vocabulary code is not stored next to the label |
+| `AuthEnty/ExtLink` | The questionnaire has no author identifier (for example an ORCID) |
+| `serStmt` | A study is not attached to a series |
+| `useStmt/restrctn` | The access conditions are a per-study legal statement |
+
+The mandatory nodes (`IDNo` with `agency`, `holdings@URI`, `distrbtr`,
+`abstract`) are emitted whenever the corresponding field is filled; the
+minimal fixture leaves them empty on purpose, which is why it still fails the
+profile.
+
+Filling these with constants would make the indicator green while making the
+metadata less true. The fields that can be derived from the answers are now
+generated (`xml:lang`, `@date`, `@event`, `nation@abbr`, vocabulary names and
+URIs), and the questionnaires now carry `lang`, `IDNo@agency` and a default
+`dataKind`. The remaining nodes need new questions or real answers. Until
+then, a red indicator that names the exact missing nodes is more useful than
+a green one that hides them. `scripts/cmv-validate.ts --strict` and the
+workflow's `strict` input provide the blocking gate for the day those fields
+exist.

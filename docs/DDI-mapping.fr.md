@@ -31,6 +31,8 @@ questions SurveyJS. Trois générateurs produisent cinq versions DDI :
 | Conserver les clés source françaises et anglaises (`dataAppr`, `analyUnit`/`anlyUnit`…) | Une seule clé canonique | Les instances existantes doivent continuer à s'exporter à l'identique |
 | Lifecycle uniquement en export | Importer les deux modèles | Le JSON stocké est plat ; l'import Codebook est l'aller-retour établi |
 | Découper `dataKind` en plusieurs valeurs Lifecycle | Garder une seule chaîne | `KindOfData` est répétable et adossé à un vocabulaire |
+| Valider Codebook 2.6/2.5 contre le profil CESSDA avec le gate `STANDARD` | Considérer la validité de schéma comme suffisante | Le profil exprime des exigences CESSDA que le XSD ne peut pas décrire |
+| Laisser le CMV indicatif tant que les champs sources manquent | Faire échouer la CI à chaque violation | Remplir les nœuds manquants par des constantes rendrait les métadonnées fausses |
 
 ## 1. Modèle source et traitement du texte
 
@@ -153,11 +155,15 @@ produire un document à moitié valide.
   L'attribut `ID` d'un diffuseur n'est émis que si la valeur est un NCName
   valide (`xs:ID`) ; un identifiant invalide est déplacé vers `abbr` lorsqu'aucune
   abréviation n'est déjà présente.
-- La langue des métadonnées est fixée à `fr` dans la table et sert pour
-  `xml:lang`, la propriété `Lang` de 4.0 et tous les libellés générés. Elle
-  n'est pas lue dans les réponses : le questionnaire, ses réponses et les
-  libellés de rôle sont français, et mélanger les langues dans un même document
-  serait trompeur.
+- La langue des métadonnées vient de la réponse `lang`, puis de la langue du
+  questionnaire (`fr.json` → `fr`), puis de la table. Elle sert pour `xml:lang`,
+  la propriété `Lang` de 4.0 et tous les libellés générés. `parTitl` fait
+  exception : il porte toujours l'autre langue, car un titre parallèle est
+  écrit dans une autre langue. `altTitl` est un nom court ou alternatif (une
+  abréviation, par exemple) : il ne porte ni `xml:lang` ni `@language` en 4.0.
+  Les libellés de rôle et les libellés `holdings` générés restent en français :
+  une instance anglaise mélange donc les langues, ce qui est une limite connue
+  des modèles actuels.
 
 ## 4. Titres, personnes et citation
 
@@ -165,7 +171,8 @@ produire un document à moitié valide.
   `fallbackTitle`), puis `Étude sans titre`. Un export a toujours un titre.
 - `subTitl`, `altTitl` et `parTitl` sont distincts en Codebook. Lifecycle n'a
   qu'une liste `AlternateTitle` : le titre alternatif et le titre parallèle y
-  sont tous deux émis, l'alternatif d'abord.
+  sont tous deux émis, l'alternatif d'abord. Le titre parallèle porte l'autre
+  langue que le titre de l’étude ; le titre alternatif est sans langue.
 - Les auteurs deviennent `Creator` (`AuthEnty` en Codebook). Les référents et
   l'équipe des métadonnées sont aussi exportés comme personnes : en Codebook,
   les référents sont des `othId` avec `role="Ingénieur référent"` (ce que
@@ -206,12 +213,14 @@ produire un document à moitié valide.
   l'ordre d'origine. Cette fusion est volontaire : inventer une URI de
   vocabulaire pour la facette INED reviendrait à affirmer un vocabulaire
   contrôlé qui n'existe pas.
-- Les pays sont stockés comme libellés (`France`), pas comme codes. Lifecycle
-  émet une couverture spatiale descriptive (`geogCover`, plus `Pays : …`) et
-  n'écrit `CountryCode`/`countryCode` que pour les valeurs qui ressemblent déjà
-  à des codes ISO (`^[A-Z]{2,3}$|^\d{3}$`). Deviner un code à partir d'un
-  libellé serait une interprétation non vérifiable ; le libellé lui-même n'est
-  jamais perdu.
+- Les pays sont stockés comme libellés (`France`), pas comme codes, parce que la
+  question `nation` charge le vocabulaire CESSDA `CountryNamesAndCodes`.
+  `lib/ddiCountryCodes.ts` est généré depuis ce même vocabulaire et résout le
+  libellé en code ISO 3166-1, que Codebook écrit dans `nation/@abbr` et
+  Lifecycle dans `CountryCode`/`countryCode`. Les valeurs déjà codées passent
+  telles quelles ; un libellé inconnu reste sans code, jamais deviné. La
+  couverture spatiale descriptive (`geogCover`, plus `Pays : …`) conserve
+  toujours le libellé.
 - L'univers est toujours émis en Lifecycle, même quand `universe` est vide.
   C'est là que Lifecycle attend la population, la géographie et les périodes,
   et l'unité d'étude 3.3 doit en référencer un ; l'émettre systématiquement
@@ -251,10 +260,13 @@ groupe SurveyJS avec attributs (`timePrd@start`, `collDate@event`…).
   analysables sont abandonnées plutôt qu'écrites comme dates invalides. DDI 3.3
   reçoit l'équivalent ISO de la même valeur, donc les deux versions portent la
   même date.
-- **Codebook** garde des dates lisibles : une plage s'écrit `début — fin` ;
-  `timePrd` porte aussi les attributs `event` et `cycle`, `collDate` seulement
-  `cycle`, et une valeur directe devient le texte de l'élément. C'est pourquoi
-  l'importeur découpe sur `-`, `–` et `—`.
+- **Codebook** garde des dates lisibles et ajoute les attributs demandés par le
+  profil CESSDA. `timePrd` porte `event` et `cycle` et conserve une plage sous
+  la forme `début — fin`. `collDate` diffère : une plage devient deux nœuds,
+  `event="start"` et `event="end"`, une date seule reçoit `event="single"`, et
+  `@date` est ajouté quand la valeur est une date AAAA, AAAA-MM ou AAAA-MM-JJ.
+  `prodDate` et `distDate` portent aussi `@date`. L'importeur découpe toujours
+  une plage textuelle sur `-`, `–` et `—`, et relit `@date` et `@event`.
 
 ## 7. Méthode et événements de collecte
 
@@ -451,7 +463,7 @@ manuelles.
 | Seule la première affiliation est exportée en Lifecycle | Les autres affiliations y sont perdues | `Affiliation` est mono-valué |
 | Les déclarations de version autres que l'identifiant numérique ne sont pas sérialisées en Lifecycle | Dates et notes de version n'existent qu'en Codebook | La `Version` de l'objet doit rester utilisable dans une URN |
 | Une seule de `distDate`/`prodDate` est exportée en Lifecycle | La seconde date de publication y est perdue | Une citation n'a qu'une date de publication |
-| Les codes pays sont heuristiques | Seules les valeurs ressemblant à des codes deviennent `CountryCode` | La source stocke des libellés, pas des codes |
+| Les libellés de pays inconnus n'ont pas de code | Aucun `CountryCode`/`abbr` n'est écrit pour eux | Le libellé est conservé, mais un code ne peut pas être inventé |
 | `dataKind` diffère entre les familles | Codebook garde une chaîne, Lifecycle la découpe | Codebook n'a qu'un élément descriptif |
 | Les métadonnées de fichiers sont résumées en Lifecycle | Le détail des fichiers est textuel, leurs versions absentes | Pas d'objet fichier dans le sous-ensemble exporté |
 | Les dates non analysables sont abandonnées en Lifecycle | Certaines valeurs disparaissent des exports Lifecycle | Écrire une non-date est pire ; Codebook garde le texte brut |
@@ -461,3 +473,64 @@ Ces limites sont préférables à l'invention d'identifiants, de vocabulaires ou
 de structures que les données source ne peuvent pas justifier : un export
 valide, déterministe et honnête sur sa provenance est plus facile à consommer
 et à maintenir qu'un export qui devine.
+
+## 14. Validation et conformité au profil CESSDA
+
+Deux questions différentes sont posées à un export, et elles restent
+séparées.
+
+**Le fichier est-il bien formé et valide au schéma ?** Les générateurs
+ciblent les schémas DDI officiels, et la CI le prouve : `xmllint` pour
+Codebook 2.6, 2.5, 2.1 et Lifecycle 3.3, `ajv-cli` pour Lifecycle 4.0. Un
+document valide au schéma peut rester sémantiquement pauvre, mais il ne peut
+pas casser le parseur d'un consommateur.
+
+**Le document satisfait-il le profil Data Catalogue du CESSDA ?** Ce profil est
+un ensemble de contraintes XPath ajoutées au schéma : `IDNo` doit porter un
+`agency`, `holdings` a besoin d'un `URI`, un `distrbtr` est obligatoire, un
+`abstract` est obligatoire, les nœuds textuels ont besoin de `xml:lang`, les
+nœuds de date de `@date` et `@event`. Le CESSDA publie ce profil comme profil
+CMV et l'exécute sur <https://cmv.cessda.eu> avec des gates allant de `BASIC`
+à `STRICT`.
+
+L'application valide avec le gate **`STANDARD`**, le premier qui signale aussi
+les nœuds recommandés. Deux choix en découlent :
+
+- **Valider dans l'application, pas seulement en CI.** L'export est une action
+  d'administration : la personne qui exporte doit voir le verdict à côté de
+  l'instance plutôt que de le découvrir dans un journal de build. Le XML est
+  généré en mémoire et envoyé au CMV, donc rien n'est écrit sur disque et
+  aucune URL publique n'est nécessaire.
+- **Seules 2.6 et 2.5 sont proposées.** Le CESSDA ne publie pas de profil pour
+  DDI 2.1 ni pour Lifecycle 3.3/4.0. Inventer un profil local mesurerait nos
+  propres choix, pas la conformité CESSDA ; le bouton est donc masqué pour ces
+  versions et le contrôle de schéma y reste le seul gate.
+
+La tâche CI est volontairement **indicative** : elle échoue si l'API est
+injoignable, mais publie les violations de profil dans le résumé du job au
+lieu de faire échouer la construction. C'est un choix de périmètre assumé :
+les documents générés sont valides au schéma, et les attributs techniques
+demandés par le profil sont désormais dérivés des réponses. Ce qui reste
+relève des données sources, pas d'un bug du générateur :
+
+| Nœud de profil restant | Pourquoi il n'est pas inventé |
+| --- | --- |
+| `concept` sous `anlyUnit`, `timeMeth`, `sampProc`, `collMode` | Le code du vocabulaire CESSDA n'est pas stocké à côté du libellé |
+| `AuthEnty/ExtLink` | Le questionnaire n'a pas d'identifiant d'auteur (par exemple un ORCID) |
+| `serStmt` | Une étude n'est pas rattachée à une série |
+| `useStmt/restrctn` | Les conditions d'accès sont une mention juridique propre à chaque étude |
+
+Les nœuds obligatoires (`IDNo` avec `agency`, `holdings@URI`, `distrbtr`,
+`abstract`) sont émis dès que le champ correspondant est rempli ; le jeu de
+données minimal les laisse vides à dessein, ce qui explique qu'il échoue
+toujours au profil.
+
+Remplir ces nœuds avec des constantes rendrait l'indicateur vert en rendant les
+métadonnées moins vraies. Les champs dérivables des réponses sont désormais
+générés (`xml:lang`, `@date`, `@event`, `nation@abbr`, noms et URI des
+vocabulaires), et les questionnaires portent maintenant `lang`, `IDNo@agency`
+et un `dataKind` par défaut. Les nœuds restants demandent de nouvelles
+questions ou de vraies réponses. En attendant, un indicateur rouge qui nomme
+les nœuds manquants est plus utile qu'un indicateur vert qui les masque.
+`scripts/cmv-validate.ts --strict` et l'entrée `strict` du workflow fournissent
+le gate bloquant pour le jour où ces champs existeront.

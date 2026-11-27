@@ -15,7 +15,8 @@ element, what is dropped and why — are documented separately in
 
 FLUVIAL stores survey metadata as a **flat JSON object** in
 `data/responses/<survey-token>/responses.json`. Each key is the `name` of a
-SurveyJS question declared in `data/survey-template.json`.
+SurveyJS question declared in the instance questionnaire under
+`data/questionnaires/` (legacy instances use `data/survey-template.json`).
 
 DDI files are **generated on demand** from that JSON. The JSON storage format
 does not change when exporting. Import works in the opposite direction for DDI
@@ -40,8 +41,13 @@ are used during development to check that the generated files are valid.
 | `lib/ddiImport.ts` | DDI parser and reverse mapper, including registry import. |
 | `app/api/survey/[token]/export/ddi/route.ts` | Admin-protected export endpoint. |
 | `app/api/survey/[token]/import/ddi/route.ts` | Admin-protected import endpoint. |
-| `app/admin/page.tsx` | Version selector, documentation links, export and import buttons. |
-| `data/survey-template.json` | SurveyJS questionnaire; question `name`s become JSON keys. |
+| `app/api/survey/[token]/validate/ddi/route.ts` | Admin-protected CESSDA CMV validation endpoint. |
+| `lib/ddiCmv.ts` | CESSDA Metadata Validator client (DDI 2.6 / 2.5, `STANDARD` gate). |
+| `lib/ddiCountryCodes.ts` | Generated ISO 3166-1 label → code table for `nation@abbr` and Lifecycle `CountryCode`. |
+| `scripts/ddi-country-codes.js` | Regenerates that table from the CESSDA country vocabulary. |
+| `app/admin/page.tsx` | Version selector, documentation links, export, import and CMV validation buttons. |
+| `data/questionnaires/*.json` | SurveyJS questionnaires; question `name`s become JSON keys. |
+| `data/survey-template.json` | Legacy questionnaire kept for instances created before the `data/questionnaires/` folder. |
 | `data/ddi-lifecycle-mapping.json` | Parametric conversion table for DDI Lifecycle 3.3 / 4.0. |
 | `data/responses/<token>/responses.json` | Stored metadata for one survey instance. |
 
@@ -119,6 +125,7 @@ interface DdiFieldMapping {
   sourceKeys?: string[];    // JSON keys to try, default: [key]
   itemKeys?: string[];      // keys to read when list items are objects
   attrs?: Record<string, string>; // static XML attributes
+  itemAttrs?: (value: string) => XmlAttrs | undefined; // per-item attributes
   numeric?: boolean;        // convert numeric-looking list values on import
   singleAsScalar?: boolean; // one list value -> scalar, not a one-item array
   versions?: DdiVersion[];  // restrict to 2.6, 2.5 and/or 2.1
@@ -133,7 +140,8 @@ Example: add a free-text "Notes sur la collecte" question and export it as
 
 ### 1. Add the question to the questionnaire
 
-In `data/survey-template.json`, in the relevant page:
+In every questionnaire under `data/questionnaires/` (at least `fr.json` and
+`en.json`), in the relevant page:
 
 ```json
 {
@@ -145,6 +153,11 @@ In `data/survey-template.json`, in the relevant page:
 
 The `name` becomes the key in `responses.json`. Keep it stable: existing
 responses are keyed by it.
+
+`defaultValue` pre-fills the answer for new instances. The shipped
+questionnaires use it only for reusable boilerplate: `lang` (`fr`/`en`),
+`IDNo@agency` (`Ined`) and `dataKind` (`Données d'enquête` / `Survey data`).
+Study-specific values (title, people, dates, keywords) have no default.
 
 ### 2. Add one registry entry
 
@@ -277,6 +290,13 @@ Version-specific behaviour lives in:
   `<notes>`, DDI 2.1 stores it in the `date` attribute.
 - `buildFileDescriptions()`: DDI 2.1 only keeps the first file name, file type
   and file version. DDI 2.5 and 2.6 keep repeating elements.
+
+Every text element carries `xml:lang`, except `altTitl`. The value comes from
+the instance `lang` answer (`fr` by default), then from the questionnaire
+language. `parTitl` always uses the other language.
+`IDNo@agency` fills the `agency` attribute of the study identifier, `@date`
+is added to production and distribution dates, and collection dates become
+`start`/`end` nodes with `@event`.
 
 When adding a field, check that the element and attributes exist in every
 version you enable. If not, use the existing `version === '2.1'` pattern or add
@@ -437,6 +457,53 @@ schemas vendored in `tests/ddi/schemas/` — `xmllint` for Codebook 2.6, 2.5,
 2.1 and Lifecycle 3.3, `ajv-cli` for the Lifecycle 4.0 JSON.
 `tests/ddi/README.md` gives the local commands.
 
+### CESSDA Metadata Validator
+
+Schema validity is necessary but not sufficient for CESSDA. The Data Catalogue
+profile also requires or recommends specific nodes — an `IDNo` with an
+`agency`, an `abstract`, `xml:lang` on every text element, `@date` and
+`@event` on date elements, a `distrbtr`, a `holdings@URI`, and so on. The
+[CESSDA Metadata Validator](https://cmv.cessda.eu) (CMV) checks a document
+against such a profile and returns one violation per unmet constraint.
+
+The application exposes that check for the two Codebook versions CESSDA
+publishes a profile for — DDI 2.6 and 2.5. There is no CMV profile for DDI 2.1
+and none for the Lifecycle versions, which remain covered by their schemas.
+
+- `lib/ddiCmv.ts` posts the XML inline to
+  `https://cmv.cessda.eu/api/V0/Validation`, with the CESSDA Data Catalogue
+  profile and the `STANDARD` gate. The document is sent as request content, so
+  it never needs a public URL, and the admin token is not forwarded to CMV.
+- The admin UI shows a **Valider DDI (CESSDA)** button for 2.6 and 2.5. The
+  result is rendered for the instance: conforming, or non-conforming with the
+  violation count and the first 25 messages.
+- `scripts/cmv-validate.ts` runs the same check over the fixtures:
+
+  ```bash
+  npx --yes tsx@4.23.15 scripts/cmv-validate.ts
+  npx --yes tsx@4.23.15 scripts/cmv-validate.ts --strict   # exit 1 on violations
+  ```
+
+  It prints a Markdown table (also appended to `$GITHUB_STEP_SUMMARY` in CI)
+  and exits 0 unless the API is unreachable. The `DDI CMV validation` workflow
+  (`.github/workflows/cmv-validation.yml`) runs it on pushes that touch the
+  generators, weekly on a schedule, and on demand with an optional `strict`
+  input.
+
+The generator now emits the technical attributes the profile asks for: every
+text node carries `xml:lang`, dates carry `@date`, collection dates carry
+`@event` and are split into `start`/`end` nodes, `nation` carries the ISO code
+as `@abbr`, and keywords and topics carry their vocabulary name and URI. The
+remaining violations are completeness issues that only real answers can fix —
+the CESSDA `concept` code of the analysis unit, time method, sampling
+procedure and collection mode, an author `ExtLink`, a series statement, or
+access restrictions — so the gate stays advisory: violations are published in
+the job summary rather than failing the build. Run the workflow with
+`strict: true` (or pass `--strict` locally) to enforce it once those
+constraints are met.
+
+`CMV_API_URL` and `CMV_TIMEOUT_MS` override the endpoint and the timeout.
+
 ## API reference
 
 ### Export
@@ -471,6 +538,24 @@ Content-Type: application/xml
 The route parameter is the **instance id**, not the survey token. Responses are
 loaded and saved with the instance's `token`.
 
+### Validation (CESSDA CMV)
+
+```http
+GET /api/survey/<instanceId>/validate/ddi?version=2.6|2.5
+Authorization: Bearer <adminToken>
+```
+
+- `200` with
+  `{ valid, version, gate, profile, checkedAt, violationCount, violations }`.
+  `violations` entries carry `message` and, when CMV reports them, `line` and
+  `column`.
+- `400` for any version other than 2.6 or 2.5.
+- `403` when the admin token is missing or invalid.
+- `404` when the instance does not exist or has no responses.
+- `429`, `502` or `504` when CMV rate-limits, rejects or does not answer.
+
+The document is generated in memory for the request; nothing is written to disk.
+
 ## Round-trip limitations
 
 Import is not a perfect inverse of export. Known limitations:
@@ -503,7 +588,9 @@ Import is not a perfect inverse of export. Known limitations:
 - Lifecycle 3.3 generator: `lib/ddiLifecycle33.ts`
 - Lifecycle 4.0 generator: `lib/ddiLifecycle40.ts`
 - Importer: `lib/ddiImport.ts`
+- CESSDA validator client: `lib/ddiCmv.ts`
+- CMV validation script: `scripts/cmv-validate.ts`
 - Conversion choices: [`DDI-mapping.md`](DDI-mapping.md)
-- Questionnaire: `data/survey-template.json`
+- Questionnaires: `data/questionnaires/*.json` (legacy: `data/survey-template.json`)
 - Stored responses: `data/responses/<token>/responses.json`
 - Admin UI: `app/admin/page.tsx`

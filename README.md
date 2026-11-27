@@ -134,6 +134,13 @@ The admin interface can generate a DDI export on demand from the stored JSON met
 
 Each instance also has an **Importer un DDI** button. Importing a DDI Codebook 2.6, 2.5 or 2.1 file replaces the instance metadata with the values found in the XML. Some FLUVIAL-specific information cannot be represented in DDI (for example numeric controlled-vocabulary codes or application-only fields), so import is best-effort. The instance logo file is preserved because it is an application asset rather than study metadata. DDI Lifecycle exports (3.3 and 4.0) are export-only for now.
 
+DDI Codebook 2.6 and 2.5 exports can also be checked against the CESSDA Data
+Catalogue profile with the [CESSDA Metadata Validator](https://cmv.cessda.eu):
+the admin interface shows a **Valider DDI (CESSDA)** button and reports whether
+the instance is conforming, with the list of profile violations. The same check
+runs in CI (`.github/workflows/cmv-validation.yml`) with the `STANDARD` gate.
+There is no CMV profile for DDI 2.1 or for the Lifecycle versions.
+
 For the full DDI workflow, the field registry and validation steps, see [`docs/DDI.md`](docs/DDI.md) (English) or [`docs/DDI.fr.md`](docs/DDI.fr.md) (français). The reasons behind each conversion choice are documented in [`docs/DDI-mapping.md`](docs/DDI-mapping.md) and [`docs/DDI-mapping.fr.md`](docs/DDI-mapping.fr.md).
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>

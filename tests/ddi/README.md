@@ -60,6 +60,23 @@ generators, the export route, the conversion table, the fixtures or this
 directory. It also fails when no file matches a version glob, so a fixture that
 silently stops producing an export cannot pass.
 
+## CESSDA profile conformance
+
+Schema validation does not check the CESSDA Data Catalogue profile. That profile
+adds requirements such as `IDNo@agency`, `holdings@URI`, a `distrbtr`, an
+`abstract`, `xml:lang` on text nodes, and `@date`/`@event` on date nodes. The
+[CMV](https://cmv.cessda.eu) checks them for DDI 2.6 and 2.5 only:
+
+```bash
+npx --yes tsx@4.23.15 scripts/cmv-validate.ts          # report only
+npx --yes tsx@4.23.15 scripts/cmv-validate.ts --strict # exit 1 on violations
+```
+
+The script prints a table with the violation count per fixture and the first 25
+messages per document. It exits non-zero when the API cannot be reached. The
+`DDI CMV validation` workflow runs it on generator changes, weekly, and on
+demand; violations are advisory unless the `strict` input is set.
+
 ## Adding a fixture
 
 Drop a JSON file in `fixtures/` shaped like `responses.json` (the flat metadata
