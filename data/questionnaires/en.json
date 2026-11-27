@@ -29,6 +29,24 @@
           "placeholder": "Survey title"
         },
         {
+          "type": "dropdown",
+          "name": "lang",
+          "title": "Metadata language",
+          "description": "ISO 639-1 code used for xml:lang in DDI exports.",
+          "choices": [
+            { "value": "fr", "text": "Français" },
+            { "value": "en", "text": "English" }
+          ],
+          "defaultValue": "en"
+        },
+        {
+          "type": "text",
+          "name": "IDNo@agency",
+          "title": "Identification number agency",
+          "description": "Organisation that assigns the identification number (IDNo agency attribute).",
+          "defaultValue": "Ined"
+        },
+        {
           "type": "paneldynamic",
           "name": "verStmts",
           "title": "Version",
@@ -455,7 +473,8 @@
         {
           "type": "text",
           "name": "dataKind",
-          "title": "Data type"
+          "title": "Data type",
+          "defaultValue": "Survey data"
         },
         {
           "type": "paneldynamic",

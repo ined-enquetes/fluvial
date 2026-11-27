@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { CmvValidationResult } from '@/lib/ddiCmv';
 import type { DdiExportVersion } from '@/lib/ddiXml';
 import { HistoryEntry, QuestionnaireInfo, SurveyInstance } from '@/types';
 
@@ -189,6 +190,11 @@ export default function AdminPage() {
     fields: number;
     warnings: string[];
   } | null>(null);
+
+  const [cmvLoadingId, setCmvLoadingId] = useState<string | null>(null);
+  const [cmvResults, setCmvResults] = useState<
+    Record<string, CmvValidationResult>
+  >({});
 
   const authHeaders = useMemo(
     () => ({
@@ -464,6 +470,33 @@ export default function AdminPage() {
       setError("Erreur réseau lors de l'export DDI.");
     } finally {
       setActionLoadingId(null);
+    }
+  };
+
+  const validateDDI = async (instance: SurveyInstance) => {
+    clearMessages();
+    setCmvLoadingId(instance.id);
+
+    try {
+      const response = await fetch(
+        `/api/survey/${instance.id}/validate/ddi?version=${encodeURIComponent(
+          ddiVersion
+        )}`,
+        { headers: authHeaders, cache: 'no-store' }
+      );
+
+      const payload = await response.json().catch(() => null);
+
+      if (response.ok && payload) {
+        const result = payload as CmvValidationResult;
+        setCmvResults((previous) => ({ ...previous, [instance.id]: result }));
+      } else {
+        setError(payload?.error ?? 'Erreur lors de la validation CMV.');
+      }
+    } catch {
+      setError('Erreur réseau lors de la validation CMV.');
+    } finally {
+      setCmvLoadingId(null);
     }
   };
 
@@ -750,9 +783,10 @@ export default function AdminPage() {
                 </label>
                 <select
                   value={ddiVersion}
-                  onChange={(e) =>
-                    setDdiVersion(e.target.value as DdiExportVersion)
-                  }
+                  onChange={(e) => {
+                    setDdiVersion(e.target.value as DdiExportVersion);
+                    setCmvResults({});
+                  }}
                   className="w-full rounded-2xl border border-[#eee] bg-white px-4 py-3 text-sm outline-none transition focus:border-[#ff564e]"
                 >
                   <option value="2.6">DDI Codebook 2.6</option>
@@ -775,6 +809,20 @@ export default function AdminPage() {
                 {ddiVersion === '4.0' && (
                   <p className="mt-2 text-xs leading-5 text-black/50">
                     Export JSON conforme au schéma DDI Lifecycle 4.0.
+                  </p>
+                )}
+                {(ddiVersion === '2.6' || ddiVersion === '2.5') && (
+                  <p className="mt-2 text-xs leading-5 text-black/50">
+                    Validation en ligne possible via le CESSDA Metadata
+                    Validator (profil Data Catalogue, gate STANDARD).
+                  </p>
+                )}
+                {(ddiVersion === '2.1' ||
+                  ddiVersion === '3.3' ||
+                  ddiVersion === '4.0') && (
+                  <p className="mt-2 text-xs leading-5 text-black/50">
+                    Le CESSDA Metadata Validator ne publie pas de profil pour
+                    cette version : seule la validation par schéma est possible.
                   </p>
                 )}
               </div>
@@ -947,6 +995,18 @@ export default function AdminPage() {
                             : 'Importer un DDI'}
                         </button>
 
+                        {(ddiVersion === '2.6' || ddiVersion === '2.5') && (
+                          <button
+                            onClick={() => validateDDI(instance)}
+                            disabled={cmvLoadingId === instance.id}
+                            className="inline-flex items-center justify-center rounded-2xl border border-[#eee] bg-white px-4 py-3 text-sm font-medium text-black transition hover:border-[#ff564e] hover:text-[#ff564e] disabled:cursor-not-allowed disabled:opacity-50 hover:cursor-pointer"
+                          >
+                            {cmvLoadingId === instance.id
+                              ? 'Validation CESSDA…'
+                              : `Valider DDI ${ddiVersion} (CESSDA)`}
+                          </button>
+                        )}
+
                         <button
                           onClick={() => startEdit(instance)}
                           className="inline-flex items-center justify-center rounded-2xl border border-[#eee] bg-[#eee] px-4 py-3 text-sm font-medium text-black transition hover:bg-[#e6e6e6] hover:cursor-pointer"
@@ -961,6 +1021,59 @@ export default function AdminPage() {
                           Supprimer
                         </button>
                       </div>
+
+                      {cmvResults[instance.id] && (
+                        <div
+                          className={`rounded-2xl border px-4 py-3 text-sm ${
+                            cmvResults[instance.id].valid
+                              ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                              : 'border-amber-200 bg-amber-50 text-amber-900'
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center gap-2 font-medium">
+                            <span>
+                              {cmvResults[instance.id].valid
+                                ? 'Conforme au profil CESSDA'
+                                : 'Non conforme au profil CESSDA'}
+                            </span>
+                            <span className="text-xs font-normal opacity-70">
+                              DDI {cmvResults[instance.id].version} ·{' '}
+                              {cmvResults[instance.id].profile.label} ·{' '}
+                              {cmvResults[instance.id].gate} ·{' '}
+                              {cmvResults[instance.id].violationCount}{' '}
+                              {cmvResults[instance.id].violationCount === 1
+                                ? 'violation'
+                                : 'violations'}
+                            </span>
+                          </div>
+
+                          {cmvResults[instance.id].violations.length > 0 && (
+                            <details className="mt-2">
+                              <summary className="cursor-pointer text-xs underline decoration-current/30 underline-offset-2">
+                                Voir les violations
+                              </summary>
+                              <ul className="mt-2 space-y-1 text-xs leading-5">
+                                {cmvResults[instance.id].violations
+                                  .slice(0, 25)
+                                  .map((violation, index) => (
+                                    <li key={index} className="font-mono">
+                                      {violation.line !== undefined
+                                        ? `L${violation.line}`
+                                        : '—'}{' '}
+                                      {violation.message}
+                                    </li>
+                                  ))}
+                              </ul>
+                              {cmvResults[instance.id].violations.length >
+                                25 && (
+                                <p className="mt-1 text-xs opacity-70">
+                                  Affichage des 25 premières violations.
+                                </p>
+                              )}
+                            </details>
+                          )}
+                        </div>
+                      )}
                     </div>
                   ) : (
                     <div className="grid gap-4">

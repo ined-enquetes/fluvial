@@ -304,6 +304,11 @@ export function importDdiCodebook(xml: string): DdiImportResult {
     ) || '';
 
   setString(data, 'titl', title);
+  setString(
+    data,
+    'lang',
+    attr(root, 'lang') || attr(resolvedTitleStmt.titl, 'lang')
+  );
   applyMappedFields(
     data,
     resolvedTitleStmt,
@@ -311,16 +316,21 @@ export function importDdiCodebook(xml: string): DdiImportResult {
     'stdyDscr/citation/titlStmt'
   );
 
-  const idNumbers = records(resolvedTitleStmt.IDNo);
-  const plainId = idNumbers.find(
-    (node) => !attr(node, 'agency') && !attr(node, 'role')
-  );
+  // A DOI is often repeated in the documentation statement only, so both
+  // title statements are searched.
+  const idNumbers = [
+    ...records(resolvedTitleStmt.IDNo),
+    ...records(docTitleStmt.IDNo),
+  ];
   const doiId = idNumbers.find(
     (node) =>
       /doi/i.test(attr(node, 'agency')) || /doi/i.test(attr(node, 'role'))
   );
+  // Any other IDNo is the study number, whether or not it names its agency.
+  const plainId = idNumbers.find((node) => node !== doiId);
 
   setString(data, 'idno', textOf(plainId));
+  setString(data, 'IDNo@agency', attr(plainId, 'agency'));
   setString(data, 'IDNo@DOI', textOf(doiId));
 
   // Metadata team (document description).
@@ -401,7 +411,12 @@ export function importDdiCodebook(xml: string): DdiImportResult {
     .filter((node): node is XmlRecord => node !== null);
 
   setList(data, 'producerHandler', producers);
-  setString(data, 'prodDate', textOf(productionStatement.prodDate));
+  setString(
+    data,
+    'prodDate',
+    textOf(productionStatement.prodDate) ||
+      attr(productionStatement.prodDate, 'date')
+  );
 
   const funders = records(productionStatement.fundAg)
     .map((node) => {
@@ -458,7 +473,12 @@ export function importDdiCodebook(xml: string): DdiImportResult {
     .filter((node): node is XmlRecord => node !== null);
 
   setList(data, 'distrbtr', distributors);
-  setString(data, 'distDate', textOf(distributionStatement.distDate));
+  setString(
+    data,
+    'distDate',
+    textOf(distributionStatement.distDate) ||
+      attr(distributionStatement.distDate, 'date')
+  );
 
   // Citation versions.
   const versions = records(citation.verStmt)
@@ -566,14 +586,25 @@ export function importDdiCodebook(xml: string): DdiImportResult {
       let start = attr(node, 'start');
       let end = attr(node, 'end');
       const text = textOf(node);
+      const event = attr(node, 'event');
 
-      if (!start && !end) [start, end] = splitRange(text);
+      if (!start && !end) {
+        const date = attr(node, 'date');
+        if (date) start = date;
+        else [start, end] = splitRange(text);
+      }
+
+      // Our own export splits a range into event="start" and event="end"
+      // nodes, so a lone end date must stay an end date.
+      if (event === 'end' && start && !end) {
+        end = start;
+        start = '';
+      }
 
       if (start) result['collDate@start'] = start;
       if (end) result['collDate@end'] = end;
 
       const cycle = attr(node, 'cycle');
-      const event = attr(node, 'event');
       if (cycle) result['collDate@cycle'] = cycle;
       if (event) result['collDate@event'] = event;
 

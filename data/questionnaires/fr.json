@@ -29,6 +29,24 @@
           "placeholder": "Titre de l’enquête"
         },
         {
+          "type": "dropdown",
+          "name": "lang",
+          "title": "Langue des métadonnées",
+          "description": "Code ISO 639-1 utilisé pour xml:lang dans les exports DDI.",
+          "choices": [
+            { "value": "fr", "text": "Français" },
+            { "value": "en", "text": "English" }
+          ],
+          "defaultValue": "fr"
+        },
+        {
+          "type": "text",
+          "name": "IDNo@agency",
+          "title": "Agence du numéro d'identification",
+          "description": "Organisme qui attribue le numéro d'identification (attribut agency de IDNo).",
+          "defaultValue": "Ined"
+        },
+        {
           "type": "paneldynamic",
           "name": "verStmts",
           "title": "Version",
@@ -455,7 +473,8 @@
         {
           "type": "text",
           "name": "dataKind",
-          "title": "Type de données"
+          "title": "Type de données",
+          "defaultValue": "Données d'enquête"
         },
         {
           "type": "paneldynamic",

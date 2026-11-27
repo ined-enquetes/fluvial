@@ -10,6 +10,7 @@ import type {
 import { generateDdiLifecycle33 } from '@/lib/ddiLifecycle33';
 import { generateDdiLifecycle40 } from '@/lib/ddiLifecycle40';
 import { lifecycleVersionConfig } from '@/lib/ddiLifecycleMapping';
+import { questionnaireLanguage } from '@/lib/questionnaires';
 import { loadResponses } from '@/lib/saveUtils';
 import { SurveyInstance } from '@/types';
 
@@ -100,7 +101,12 @@ export async function GET(
     }
 
     const responses = responsesData as Record<string, unknown>;
-    const options = { fallbackTitle: instance.name };
+    const options = {
+      fallbackTitle: instance.name,
+      // Used only when the instance has no `lang` answer yet (old instances,
+      // or a form that was never saved after the defaults were added).
+      lang: questionnaireLanguage(instance.questionnaire),
+    };
 
     const content =
       version === '3.3'

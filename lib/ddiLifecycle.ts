@@ -22,6 +22,7 @@ import {
   lifecycleListSeparators,
   lifecycleSources,
 } from './ddiLifecycleMapping';
+import { countryCode } from './ddiCountryCodes';
 
 export interface LifecyclePerson {
   name: string;
@@ -131,6 +132,8 @@ export interface LifecycleStudy {
 export interface LifecycleGenerationOptions {
   fallbackTitle?: string;
   fallbackId?: string;
+  /** Language used when the responses have no `lang` answer. */
+  lang?: string;
 }
 
 function hasValue(value: unknown): boolean {
@@ -566,6 +569,25 @@ export function lifecycleDateValue(value: string | undefined): string {
   return cogsDateValue(value) ?? '';
 }
 
+/**
+ * ISO 3166-1 codes for the `countries` answers.
+ *
+ * The question loads the CESSDA `CountryNamesAndCodes` vocabulary and stores
+ * its titles, so the generated label -> code table resolves them. Values that
+ * are already codes pass through; unknown labels are ignored rather than
+ * guessed.
+ */
+export function lifecycleCountryCodes(countries: string[]): string[] {
+  const codes: string[] = [];
+
+  for (const country of countries) {
+    const code = countryCode(country);
+    if (code && !codes.includes(code)) codes.push(code);
+  }
+
+  return codes;
+}
+
 /** Build the normalised model shared by the 3.3 and 4.0 generators. */
 export function buildLifecycleStudy(
   data: Record<string, unknown>,
@@ -604,7 +626,10 @@ export function buildLifecycleStudy(
     id,
     agency: mapping.agency,
     version,
-    language: mapping.language,
+    language:
+      sourceText(data, 'study', 'language') ||
+      cleanText(options.lang) ||
+      mapping.language,
     title,
     subtitle: sourceText(data, 'study', 'subtitle') || undefined,
     alternateTitle: sourceText(data, 'study', 'alternateTitle') || undefined,

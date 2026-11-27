@@ -14,8 +14,9 @@
  * wired to the registry.
  */
 
-import type { DdiVersion, XmlNode } from './ddiXml';
+import type { DdiVersion, XmlAttrs, XmlNode } from './ddiXml';
 import { firstString, isRecord, leaf, valueList } from './ddiXml';
+import { countryCode } from './ddiCountryCodes';
 
 export interface DdiFieldMapping {
   /** Key in `responses.json` (the SurveyJS question name). */
@@ -36,6 +37,8 @@ export interface DdiFieldMapping {
   itemKeys?: string[];
   /** Static XML attributes added to every emitted element. */
   attrs?: Record<string, string>;
+  /** Dynamic XML attributes computed from one list value. */
+  itemAttrs?: (value: string) => XmlAttrs | undefined;
   /** Convert numeric-looking values to numbers on import. */
   numeric?: boolean;
   /** Store a single list value as a scalar instead of a one-item array. */
@@ -76,6 +79,12 @@ export const DDI_FIELD_MAPPINGS: DdiFieldMapping[] = [
     parent: 'stdyDscr/stdyInfo/sumDscr',
     kind: 'list',
     itemKeys: ['nation', 'value', 'title', 'label'],
+    // The question stores the CESSDA country label; the profile recommends the
+    // ISO 3166-1 alpha-2 code as `@abbr`.
+    itemAttrs: (value) => {
+      const code = countryCode(value);
+      return code ? { abbr: code } : undefined;
+    },
   },
   {
     key: 'geogCover',
@@ -159,7 +168,11 @@ export function mappedNodes(
       );
 
       for (const item of items) {
-        const node = leaf(mapping.element, item, mapping.attrs);
+        const attrs = {
+          ...mapping.attrs,
+          ...(mapping.itemAttrs?.(item) ?? {}),
+        };
+        const node = leaf(mapping.element, item, attrs);
         if (node) nodes.push(node);
       }
 

@@ -28,12 +28,19 @@ import {
   valueList,
 } from './ddiXml';
 import { mappedNodes } from './ddiMapping';
+import { countryCode } from './ddiCountryCodes';
+import { parallelLanguage } from './ddiLanguage';
 
 export type { DdiVersion } from './ddiXml';
 
 export interface DdiGenerationOptions {
   version: DdiVersion;
   fallbackTitle?: string;
+  /**
+   * Language of the metadata text, used when the responses have no `lang`
+   * answer. Defaults to `fr`.
+   */
+  lang?: string;
 }
 
 const DDI_NAMESPACES: Record<DdiVersion, string> = {
@@ -50,6 +57,46 @@ const DDI_SCHEMA_URLS: Record<DdiVersion, string> = {
   '2.1':
     'https://ddialliance.org/Specification/DDI-Codebook/2.1/XMLSchema/Version2-1.xsd',
 };
+
+/** DDI `@date` accepts YYYY, YYYY-MM and YYYY-MM-DD. */
+const DDI_DATE = /^\d{4}(?:-\d{2}(?:-\d{2})?)?$/;
+
+/** Value of a date element, when it can also be carried by `@date`. */
+function dateAttribute(value: unknown): string | undefined {
+  const text = cleanText(value);
+  return DDI_DATE.test(text) ? text : undefined;
+}
+
+/**
+ * Add `xml:lang` to every text node, except the language-neutral `altTitl`.
+ *
+ * DDI Codebook accepts the attribute on any element (the `GLOBALS` attribute
+ * group is part of every type), and the CESSDA Data Catalogue profile requires
+ * it on text nodes. Attributes already set by a builder win, so a node can
+ * override the document language.
+ */
+function withLanguage(node: XmlNode, lang: string): XmlNode {
+  const children = node.children?.map((child) => withLanguage(child, lang));
+  // `altTitl` is a short or alternate name (an acronym, for example): it is
+  // language-neutral, so it carries no `xml:lang`. `parTitl` is the title in
+  // another language, so it never inherits the document language.
+  const attrs =
+    node.name === 'altTitl'
+      ? node.attrs
+      : node.text
+        ? {
+            'xml:lang':
+              node.name === 'parTitl' ? parallelLanguage(lang) : lang,
+            ...node.attrs,
+          }
+        : node.attrs;
+
+  return {
+    ...node,
+    attrs: attrs && Object.keys(attrs).length > 0 ? attrs : undefined,
+    ...(children ? { children } : {}),
+  };
+}
 
 function personNode(
   name: string,
@@ -111,32 +158,56 @@ function versionStatementNode(
   ]);
 }
 
+const DEFAULT_KEYWORD_VOCABULARY = 'ELSST';
+
 function keywordNodes(value: unknown): XmlNode[] {
   return compact(
     asList(value).flatMap((item): Array<XmlNode | null> => {
       if (isRecord(item)) {
         const text = firstString(item, ['keyword', 'value', 'label', 'name']);
-        return text
-          ? [
-              leaf('keyword', text, {
-                vocabURI:
-                  firstString(item, ['keyword@vocabURI', 'vocabURI']) ||
-                  undefined,
-              }),
-            ]
-          : [];
+        if (!text) return [];
+
+        return [
+          leaf('keyword', text, {
+            vocab:
+              firstString(item, ['keyword@vocab', 'vocab']) ||
+              DEFAULT_KEYWORD_VOCABULARY,
+            vocabURI:
+              firstString(item, ['keyword@vocabURI', 'vocabURI']) || undefined,
+          }),
+        ];
       }
 
       const text = cleanText(item);
-      return text ? [leaf('keyword', text)] : [];
+      return text
+        ? [leaf('keyword', text, { vocab: DEFAULT_KEYWORD_VOCABULARY })]
+        : [];
     })
   );
 }
 
-function topicClassNodes(value: unknown, vocabulary: string): XmlNode[] {
+interface TopicVocabulary {
+  vocab: string;
+  vocabURI?: string;
+}
+
+const TOPIC_VOCABULARIES: Record<string, TopicVocabulary> = {
+  INED: { vocab: 'Ined' },
+  CESSDA: {
+    vocab: 'CESSDA',
+    vocabURI: 'https://vocabularies.cessda.eu/vocabulary/TopicClassification',
+  },
+};
+
+function topicClassNodes(value: unknown, key: string): XmlNode[] {
+  const vocabulary = TOPIC_VOCABULARIES[key] ?? { vocab: key };
+
   return compact(
     valueList(value, ['topcClas', 'value', 'label', 'name']).map((text) =>
-      leaf('topcClas', text, { vocab: vocabulary })
+      leaf('topcClas', text, {
+        vocab: vocabulary.vocab,
+        vocabURI: vocabulary.vocabURI,
+      })
     )
   );
 }
@@ -146,8 +217,10 @@ function buildTitleStatement(
   title: string,
   version: DdiVersion
 ): XmlNode | null {
+  const idAgency = firstString(data, ['IDNo@agency', 'idno@agency']);
+
   const idNumbers = compact([
-    leaf('IDNo', data.idno),
+    leaf('IDNo', data.idno, { agency: idAgency || undefined }),
     leaf('IDNo', firstString(data, ['IDNo@DOI', 'doi']), { agency: 'DOI' }),
   ]);
 
@@ -286,18 +359,75 @@ function buildStudyCitation(
     branch('rspStmt', [...authors, ...referents, ...contributors]),
     branch('prodStmt', [
       ...producers,
-      leaf('prodDate', data.prodDate),
+      leaf('prodDate', data.prodDate, {
+        date: dateAttribute(data.prodDate),
+      }),
       ...funders,
       ...grants,
     ]),
     branch('distStmt', [
       ...distributors,
-      leaf('distDate', data.distDate),
+      leaf('distDate', data.distDate, {
+        date: dateAttribute(data.distDate),
+      }),
     ]),
     ...compact(versions),
     leaf('biblCit', data.citLONG),
     ...holdings,
   ]);
+}
+
+/**
+ * Collection dates as DDI `collDate` nodes.
+ *
+ * The CESSDA profile requires `@event`. A range is therefore split into a
+ * `start` and an `end` node, exactly like the reference export; a single date
+ * gets `event="single"`. `@date` is added when the value is a DDI date.
+ */
+function collectionDateNodes(value: unknown): XmlNode[] {
+  return recordList(value).flatMap((record) => {
+    const cycle =
+      firstString(record, ['collDate@cycle', 'cycle']) || undefined;
+    const event = firstString(record, ['collDate@event', 'event']);
+    const start = firstString(record, ['collDate@start', 'start']);
+    const end = firstString(record, ['collDate@end', 'end']);
+    const direct = firstString(record, ['collDate', 'date', 'value']);
+
+    if (event) {
+      const text = direct || [start, end].filter(Boolean).join(' — ');
+      return compact([
+        leaf('collDate', text, {
+          event,
+          cycle,
+          date: dateAttribute(direct || start),
+        }),
+      ]);
+    }
+
+    if (start && end) {
+      return compact([
+        leaf('collDate', start, {
+          event: 'start',
+          cycle,
+          date: dateAttribute(start),
+        }),
+        leaf('collDate', end, {
+          event: 'end',
+          cycle,
+          date: dateAttribute(end),
+        }),
+      ]);
+    }
+
+    const single = direct || start || end;
+    return compact([
+      leaf('collDate', single, {
+        event: 'single',
+        cycle,
+        date: dateAttribute(single),
+      }),
+    ]);
+  });
 }
 
 function buildStudyInfo(
@@ -321,15 +451,7 @@ function buildStudyInfo(
     });
   });
 
-  const collectionDates = recordList(data.collDate).map((record) => {
-    const start = firstString(record, ['collDate@start', 'start']);
-    const end = firstString(record, ['collDate@end', 'end']);
-    const direct = firstString(record, ['collDate', 'date', 'value']);
-    const text = direct || [start, end].filter(Boolean).join(' — ');
-    return leaf('collDate', text, {
-      cycle: firstString(record, ['collDate@cycle', 'cycle']) || undefined,
-    });
-  });
+  const collectionDates = collectionDateNodes(data.collDate);
 
   const summaryChildren = compact([
     ...timePeriods,
@@ -530,6 +652,7 @@ export function generateDdiCodebook(
   options: DdiGenerationOptions
 ): string {
   const { version } = options;
+  const lang = firstString(data, ['lang']) || cleanText(options.lang) || 'fr';
   const title =
     firstString(data, ['titl', 'title']) ||
     options.fallbackTitle ||
@@ -554,8 +677,8 @@ export function generateDdiCodebook(
 
   const lines = [
     '<?xml version="1.0" encoding="UTF-8"?>',
-    `<codeBook xmlns="${namespace}" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="${namespace} ${schemaUrl}" version="${version}">`,
-    ...nodes.map((node) => renderNode(node, 1)),
+    `<codeBook xmlns="${namespace}" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="${namespace} ${schemaUrl}" version="${version}" xml:lang="${lang}">`,
+    ...nodes.map((node) => renderNode(withLanguage(node, lang), 1)),
     '</codeBook>',
     '',
   ];

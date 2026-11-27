@@ -15,6 +15,19 @@ const LANGUAGE_LABELS: Record<string, string> = {
   en: 'English',
 };
 
+/**
+ * Language of the questionnaire itself, from its file name (`fr.json` → `fr`).
+ *
+ * Used as the DDI fallback when an instance has no `lang` answer yet. Files
+ * that are not named after a language (`survey-template.json`) default to
+ * French, the historical behaviour.
+ */
+export function questionnaireLanguage(id?: string): string {
+  if (typeof id !== 'string') return 'fr';
+  const base = basename(id).replace(/\.json$/i, '').toLowerCase();
+  return /^[a-z]{2}$/.test(base) ? base : 'fr';
+}
+
 function isJsonFile(name: string): boolean {
   return (
     !name.startsWith('.') &&

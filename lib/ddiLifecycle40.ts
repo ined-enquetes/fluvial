@@ -14,6 +14,7 @@ import {
   LifecyclePerson,
   LifecycleStudy,
   buildLifecycleStudy,
+  lifecycleCountryCodes,
   lifecycleObjectId,
   lifecycleUrn,
   toCogsDate,
@@ -23,6 +24,7 @@ import {
   lifecycleLabel,
   lifecycleVocabulary,
 } from './ddiLifecycleMapping';
+import { parallelLanguage } from './ddiLanguage';
 
 const VERSION = '4.0' as const;
 
@@ -32,13 +34,16 @@ function property(name: string): string {
   return lifecycleElement(VERSION, name);
 }
 
-function langString(value: string, language: string): JsonObject {
-  return { '@language': language, '@value': value };
+function langString(value: string, language: string | null): JsonObject {
+  return {
+    ...(language === null ? {} : { '@language': language }),
+    '@value': value,
+  };
 }
 
 function langStrings(
   value: string | undefined,
-  language: string
+  language: string | null
 ): JsonObject[] | undefined {
   return value ? [langString(value, language)] : undefined;
 }
@@ -196,8 +201,14 @@ function citation(study: LifecycleStudy): JsonObject {
     ...(study.alternateTitle || study.parallelTitle
       ? {
           AlternateTitle: [
-            ...(langStrings(study.alternateTitle, study.language) ?? []),
-            ...(langStrings(study.parallelTitle, study.language) ?? []),
+            // The alternate title is a language-neutral short name; the
+            // parallel title is written in another language than the study
+            // title.
+            ...(langStrings(study.alternateTitle, null) ?? []),
+            ...(langStrings(
+              study.parallelTitle,
+              parallelLanguage(study.language)
+            ) ?? []),
           ],
         }
       : {}),
@@ -267,9 +278,7 @@ function coverage(
     .filter(Boolean)
     .join(' — ');
 
-  const isoCountries = study.countries.filter((country) =>
-    /^[A-Z]{2,3}$|^\d{3}$/.test(country)
-  );
+  const isoCountries = lifecycleCountryCodes(study.countries);
 
   const spatial =
     spatialDescription || isoCountries.length > 0

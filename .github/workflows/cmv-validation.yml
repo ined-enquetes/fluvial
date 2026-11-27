@@ -1,0 +1,70 @@
+name: DDI CMV validation
+
+# Profile conformance of the DDI Codebook exports, checked by the CESSDA
+# Metadata Validator (https://cmv.cessda.eu) with the STANDARD gate.
+#
+# This is an advisory gate: it fails when the API is unreachable or returns an
+# unusable response, but profile violations are published in the job summary
+# rather than failing the build. The current exports do not meet every
+# recommended/mandatory node of the CESSDA Data Catalogue profile yet.
+#
+# Dispatch the workflow with `strict: true` to fail on any violation.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'lib/ddi*.ts'
+      - 'scripts/cmv-validate.ts'
+      - 'tests/ddi/**'
+      - '.github/workflows/cmv-validation.yml'
+  pull_request:
+    paths:
+      - 'lib/ddi*.ts'
+      - 'scripts/cmv-validate.ts'
+      - 'tests/ddi/**'
+      - '.github/workflows/cmv-validation.yml'
+  schedule:
+    # Weekly, to notice profile changes published by CESSDA.
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+    inputs:
+      strict:
+        description: 'Fail on CESSDA profile violations'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ddi-cmv-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cmv:
+    name: CESSDA Metadata Validator (STANDARD gate)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Validate DDI Codebook 2.6 and 2.5 with CMV
+        run: |
+          set -euo pipefail
+          args=""
+          if [ "${{ inputs.strict }}" = "true" ]; then
+            args="--strict"
+          fi
+          npx --yes tsx@4.23.15 scripts/cmv-validate.ts $args

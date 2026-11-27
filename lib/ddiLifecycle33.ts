@@ -21,6 +21,7 @@ import {
   LifecycleStudy,
   buildLifecycleStudy,
   cogsDateValue,
+  lifecycleCountryCodes,
   lifecycleObjectId,
   lifecycleUrn,
 } from './ddiLifecycle';
@@ -30,6 +31,7 @@ import {
   lifecycleVersionConfig,
   lifecycleVocabulary,
 } from './ddiLifecycleMapping';
+import { parallelLanguage } from './ddiLanguage';
 
 const VERSION = '3.3' as const;
 
@@ -53,16 +55,25 @@ function identification(
   return { name: element('urn'), text: studyUrn(study, suffix, index) };
 }
 
-function stringNode(value: string, study: LifecycleStudy): XmlNode | null {
-  return leaf(element('string'), value, { 'xml:lang': study.language });
+function stringNode(
+  value: string,
+  study: LifecycleStudy,
+  language: string | null = study.language
+): XmlNode | null {
+  return leaf(
+    element('string'),
+    value,
+    language === null ? undefined : { 'xml:lang': language }
+  );
 }
 
 function internationalString(
   name: string,
   value: string | undefined,
-  study: LifecycleStudy
+  study: LifecycleStudy,
+  language: string | null = study.language
 ): XmlNode | null {
-  const text = stringNode(value ?? '', study);
+  const text = stringNode(value ?? '', study, language);
   return text ? branch(name, [text]) : null;
 }
 
@@ -210,15 +221,20 @@ function citationNode(study: LifecycleStudy): XmlNode {
   return branch(element('citation'), [
     internationalString(element('title'), study.title, study),
     internationalString(element('subTitle'), study.subtitle, study),
+    // The alternate title is a language-neutral short name, so it carries no
+    // language. The parallel title is written in another language than the
+    // study title.
     internationalString(
       element('alternateTitle'),
       study.alternateTitle,
-      study
+      study,
+      null
     ),
     internationalString(
       element('alternateTitle'),
       study.parallelTitle,
-      study
+      study,
+      parallelLanguage(study.language)
     ),
     ...creators,
     ...publishers,
@@ -274,9 +290,9 @@ function coverageNode(
     ? branch(element('spatialCoverage'), [
         identification(study, `${suffix}space`),
         contentNode(element('description'), spatialDescription),
-        ...study.countries
-          .filter((country) => /^[A-Z]{2,3}$|^\d{3}$/.test(country))
-          .map((country) => leaf(element('countryCode'), country)),
+        ...lifecycleCountryCodes(study.countries).map((country) =>
+          leaf(element('countryCode'), country)
+        ),
       ])
     : null;
 
