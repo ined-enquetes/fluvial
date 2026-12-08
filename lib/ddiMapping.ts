@@ -16,7 +16,19 @@
 
 import type { DdiVersion, XmlAttrs, XmlNode } from './ddiXml';
 import { firstString, isRecord, leaf, valueList } from './ddiXml';
-import { countryCode } from './ddiCountryCodes';
+import {
+  controlledConceptNodes,
+  nationNodes,
+  type DdiVocabularyEnrichment,
+} from './ddiControlledVocabularies';
+
+export interface DdiMappingContext {
+  version: DdiVersion;
+  /** Document language, used by builders that emit language-tagged text. */
+  lang?: string;
+  /** Resolved CESSDA controlled vocabularies, when enrichment succeeded. */
+  vocabulary?: DdiVocabularyEnrichment;
+}
 
 export interface DdiFieldMapping {
   /** Key in `responses.json` (the SurveyJS question name). */
@@ -45,6 +57,12 @@ export interface DdiFieldMapping {
   singleAsScalar?: boolean;
   /** Restrict the mapping to some DDI versions. */
   versions?: DdiVersion[];
+  /**
+   * Custom export builder for fields whose DDI shape is richer than a leaf.
+   * When present it replaces the default `kind`-based export; the declarative
+   * fields above still describe how to read the value on import.
+   */
+  exportNodes?: (value: unknown, context: DdiMappingContext) => XmlNode[];
 }
 
 /**
@@ -78,13 +96,11 @@ export const DDI_FIELD_MAPPINGS: DdiFieldMapping[] = [
     element: 'nation',
     parent: 'stdyDscr/stdyInfo/sumDscr',
     kind: 'list',
-    itemKeys: ['nation', 'value', 'title', 'label'],
-    // The question stores the CESSDA country label; the profile recommends the
-    // ISO 3166-1 alpha-2 code as `@abbr`.
-    itemAttrs: (value) => {
-      const code = countryCode(value);
-      return code ? { abbr: code } : undefined;
-    },
+    itemKeys: ['nation', 'value', 'title', 'label', 'abbr'],
+    // The question stores a CESSDA country label; the profile recommends the
+    // ISO 3166-1 alpha-2 code as `@abbr`. One element is emitted per language
+    // so the export carries both French and English labels.
+    exportNodes: (value, context) => nationNodes(value, context.lang ?? 'fr'),
   },
   {
     key: 'geogCover',
@@ -105,6 +121,13 @@ export const DDI_FIELD_MAPPINGS: DdiFieldMapping[] = [
     itemKeys: ['analyUnit', 'anlyUnit', 'value', 'title', 'label'],
     numeric: true,
     singleAsScalar: true,
+    // `anlyUnit` is a `conceptualTextType`: the parent carries the label in the
+    // document language, and repeated `concept` children add both languages.
+    exportNodes: (value, context) =>
+      controlledConceptNodes('anlyUnit', value, 'analyUnit', {
+        lang: context.lang ?? 'fr',
+        vocabulary: context.vocabulary,
+      }),
   },
   {
     key: 'universe',
@@ -152,13 +175,21 @@ function firstValue(
 export function mappedNodes(
   parent: string,
   data: Record<string, unknown>,
-  version: DdiVersion
+  context: DdiMappingContext
 ): XmlNode[] {
   const nodes: XmlNode[] = [];
 
   for (const mapping of DDI_FIELD_MAPPINGS) {
     if (mapping.parent !== parent) continue;
-    if (mapping.versions && !mapping.versions.includes(version)) continue;
+    if (mapping.versions && !mapping.versions.includes(context.version)) {
+      continue;
+    }
+
+    if (mapping.exportNodes) {
+      const value = firstValue(data, mapping.sourceKeys ?? [mapping.key]);
+      nodes.push(...mapping.exportNodes(value, context));
+      continue;
+    }
 
     if (mapping.kind === 'list') {
       const value = firstValue(data, mapping.sourceKeys ?? [mapping.key]);

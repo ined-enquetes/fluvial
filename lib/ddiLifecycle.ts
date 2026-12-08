@@ -23,6 +23,7 @@ import {
   lifecycleSources,
 } from './ddiLifecycleMapping';
 import { countryCode } from './ddiCountryCodes';
+import type { DdiVocabularyEnrichment } from './ddiControlledVocabularies';
 
 export interface LifecyclePerson {
   name: string;
@@ -82,6 +83,8 @@ export interface LifecycleStudy {
   agency: string;
   version: string;
   language: string;
+  /** Resolved CESSDA vocabularies, used by the `CodeValue` builders. */
+  vocabulary?: DdiVocabularyEnrichment;
   title: string;
   subtitle?: string;
   alternateTitle?: string;
@@ -134,6 +137,8 @@ export interface LifecycleGenerationOptions {
   fallbackId?: string;
   /** Language used when the responses have no `lang` answer. */
   lang?: string;
+  /** Resolved CESSDA controlled vocabularies. */
+  vocabulary?: DdiVocabularyEnrichment;
 }
 
 function hasValue(value: unknown): boolean {
@@ -630,6 +635,7 @@ export function buildLifecycleStudy(
       sourceText(data, 'study', 'language') ||
       cleanText(options.lang) ||
       mapping.language,
+    vocabulary: options.vocabulary,
     title,
     subtitle: sourceText(data, 'study', 'subtitle') || undefined,
     alternateTitle: sourceText(data, 'study', 'alternateTitle') || undefined,

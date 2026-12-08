@@ -207,7 +207,7 @@ produire un document à moitié valide.
   chaînes simples. L'URI de vocabulaire est conservée : `vocabURI` en Codebook,
   `controlledVocabularyURN`/`ControlledVocabularyURN` en Lifecycle.
 - Les thèmes INED et CESSDA sont deux facettes d'un même concept. Codebook
-  garde deux facettes avec `vocab="INED"` et `vocab="CESSDA"`, ce que
+  garde deux facettes avec `vocab="Ined"` et `vocab="CESSDA Topic Classification"`, ce que
   l'importeur utilise pour restaurer la bonne clé. Lifecycle n'a qu'une liste
   `Subject` : les deux facettes y sont fusionnées, INED d'abord, en conservant
   l'ordre d'origine. Cette fusion est volontaire : inventer une URI de
@@ -218,9 +218,11 @@ produire un document à moitié valide.
   `lib/ddiCountryCodes.ts` est généré depuis ce même vocabulaire et résout le
   libellé en code ISO 3166-1, que Codebook écrit dans `nation/@abbr` et
   Lifecycle dans `CountryCode`/`countryCode`. Les valeurs déjà codées passent
-  telles quelles ; un libellé inconnu reste sans code, jamais deviné. La
-  couverture spatiale descriptive (`geogCover`, plus `Pays : …`) conserve
-  toujours le libellé.
+  telles quelles ; un libellé inconnu reste sans code, jamais deviné. Codebook
+  répète `nation` une fois par langue, avec `xml:lang` et le même `@abbr`, et
+  dérive les libellés de `Intl.DisplayNames` ; les libellés identiques ne sont
+  émis qu'une fois. La couverture spatiale descriptive (`geogCover`, plus
+  `Pays : …`) conserve toujours le libellé.
 - L'univers est toujours émis en Lifecycle, même quand `universe` est vide.
   C'est là que Lifecycle attend la population, la géographie et les périodes,
   et l'unité d'étude 3.3 doit en référencer un ; l'émettre systématiquement
@@ -271,14 +273,15 @@ groupe SurveyJS avec attributs (`timePrd@start`, `collDate@event`…).
 ## 7. Méthode et événements de collecte
 
 - Les réponses adossées à un vocabulaire (`collModeCV`, `timeMeth`,
-  `sampProcVC`, `analyUnit`, `dataKind`) sont stockées sous forme de codes.
-  Lifecycle écrit le code comme valeur et y attache l'URI du vocabulaire CESSDA
-  correspondant (`vocabularies`) : c'est le seul moyen de garder un nombre seul
-  signifiant.
-  Codebook n'a pas de mécanisme de vocabulaire pour ces éléments : il écrit le
-  code comme texte, et l'importeur retransforme en nombres les valeurs purement
-  numériques. `resInstruCV` n'est pas écrit en Lifecycle, car un code
-  d'instrument a besoin d'un schéma d'instruments (voir plus bas).
+  `sampProcVC`, `analyUnit`, `dataKind`) sont stockées sous forme
+  d'identifiants ou de notations CESSDA. Avant la génération,
+  `lib/ddiControlledVocabularies.ts` les résout en libellés français et
+  anglais. Codebook écrit les libellés comme enfants `concept` répétés (avec
+  `vocab` et `vocabURI`) pour `anlyUnit`, `timeMeth`, `sampProc`, `collMode` et
+  `resInstru` ; Lifecycle écrit le libellé dans la langue de l'étude et attache
+  l'URI du vocabulaire CESSDA correspondant (`vocabularies`). Une valeur non
+  résolue retombe sur le code brut. `resInstruCV` n'est pas écrit en Lifecycle,
+  car un code d'instrument a besoin d'un schéma d'instruments (voir plus bas).
 - Le détail libre (`collMode`, `resInstru`, `sampProc`) est attaché au premier
   élément répété correspondant en Lifecycle : la `Description` du premier mode
   de collecte et celle de la première procédure d'échantillonnage. Le texte
@@ -409,10 +412,16 @@ fichiers produits par d'autres outils :
   `othId` sans rôle reste un contributeur. Les vocabulaires `topcClas` inconnus
   sont importés comme thèmes INED avec un avertissement plutôt qu'ignorés.
 - Les valeurs répétées de `sampProc`, `collMode` et `resInstru` sont réparties
-  entre codes numériques (`sampProcVC`, `collModeCV`, `resInstruCV`) et texte
-  libre (`sampProc`, `collMode`, `resInstru`). C'est pourquoi Codebook écrit
-  les codes comme texte : les types numériques sont restaurés à l'import, pas
-  stockés dans le XML.
+  entre concepts de vocabulaire contrôlé (`sampProcVC`, `collModeCV`,
+  `resInstruCV`) et texte libre (`sampProc`, `collMode`, `resInstru`). Une
+  valeur est un concept lorsqu'elle a un enfant `concept` ou qu'elle est
+  purement numérique (export non enrichi). L'importeur conserve le libellé de
+  la langue du document ; les types numériques ne sont plus restaurés depuis le
+  XML.
+- Les exports bilingues sont importés dans la langue du document : les enfants
+  `concept` et les éléments répétés `topcClas`/`nation` sont filtrés par
+  `xml:lang`, puis `nation` est dédupliqué par `@abbr` et `topcClas` par `@ID`
+  ou notation.
 - `timePrd`, `collDate`, `relMat` et `relStdy` sont redécoupés sur les
   séparateurs `—`/`-` utilisés à l'export.
 - `dataAccs` présent → `madProgedo = true`. L'inverse n'est pas exact : un
@@ -468,6 +477,7 @@ manuelles.
 | Les métadonnées de fichiers sont résumées en Lifecycle | Le détail des fichiers est textuel, leurs versions absentes | Pas d'objet fichier dans le sous-ensemble exporté |
 | Les dates non analysables sont abandonnées en Lifecycle | Certaines valeurs disparaissent des exports Lifecycle | Écrire une non-date est pire ; Codebook garde le texte brut |
 | Pas de `$schema` dans le JSON 4.0 | Les consommateurs doivent connaître le schéma | L'URL publiée n'est pas fiable ; la CI utilise une copie locale |
+| Les libellés bilingues ne sont pas représentables en Lifecycle | Lifecycle exporte un seul libellé, dans la langue de l'étude | `CodeValueType` n'a pas d'attribut de langue |
 
 Ces limites sont préférables à l'invention d'identifiants, de vocabulaires ou
 de structures que les données source ne peuvent pas justifier : un export
@@ -515,7 +525,6 @@ relève des données sources, pas d'un bug du générateur :
 
 | Nœud de profil restant | Pourquoi il n'est pas inventé |
 | --- | --- |
-| `concept` sous `anlyUnit`, `timeMeth`, `sampProc`, `collMode` | Le code du vocabulaire CESSDA n'est pas stocké à côté du libellé |
 | `AuthEnty/ExtLink` | Le questionnaire n'a pas d'identifiant d'auteur (par exemple un ORCID) |
 | `serStmt` | Une étude n'est pas rattachée à une série |
 | `useStmt/restrctn` | Les conditions d'accès sont une mention juridique propre à chaque étude |
@@ -528,8 +537,8 @@ toujours au profil.
 Remplir ces nœuds avec des constantes rendrait l'indicateur vert en rendant les
 métadonnées moins vraies. Les champs dérivables des réponses sont désormais
 générés (`xml:lang`, `@date`, `@event`, `nation@abbr`, noms et URI des
-vocabulaires), et les questionnaires portent maintenant `lang`, `IDNo@agency`
-et un `dataKind` par défaut. Les nœuds restants demandent de nouvelles
+vocabulaires, libellés `concept` bilingues), et les questionnaires portent
+maintenant `lang`, `IDNo@agency` et un `dataKind` par défaut. Les nœuds restants demandent de nouvelles
 questions ou de vraies réponses. En attendant, un indicateur rouge qui nomme
 les nœuds manquants est plus utile qu'un indicateur vert qui les masque.
 `scripts/cmv-validate.ts --strict` et l'entrée `strict` du workflow fournissent

@@ -44,6 +44,7 @@ are used during development to check that the generated files are valid.
 | `app/api/survey/[token]/validate/ddi/route.ts` | Admin-protected CESSDA CMV validation endpoint. |
 | `lib/ddiCmv.ts` | CESSDA Metadata Validator client (DDI 2.6 / 2.5, `STANDARD` gate). |
 | `lib/ddiCountryCodes.ts` | Generated ISO 3166-1 label → code table for `nation@abbr` and Lifecycle `CountryCode`. |
+| `lib/ddiControlledVocabularies.ts` | Resolves the CESSDA controlled-vocabulary ids and notations stored by the questionnaires to French and English labels. |
 | `scripts/ddi-country-codes.js` | Regenerates that table from the CESSDA country vocabulary. |
 | `app/admin/page.tsx` | Version selector, documentation links, export, import and CMV validation buttons. |
 | `data/questionnaires/*.json` | SurveyJS questionnaires; question `name`s become JSON keys. |
@@ -262,7 +263,7 @@ people, attributes from several JSON keys, repeated groups, or validation:
 | Keywords and INED/CESSDA topics | `keywordNodes` / `topicClassNodes` |
 | Time periods and collection dates with attributes | `buildStudyInfo` |
 | Data collectors with abbreviation/affiliation | `buildMethod` |
-| Controlled-vocabulary fields (`sampProcVC`, `collModeCV`, `resInstruCV`, `timeMeth`) | `buildMethod` |
+| Controlled-vocabulary fields (`sampProcVC`, `collModeCV`, `resInstruCV`, `timeMeth`, `analyUnit`) | `buildMethod` / `controlledConceptNodes` |
 | Data access flag (`madProgedo`) | `buildAccess` |
 | Related materials, related studies, bibliographies | `buildRelatedMaterials` |
 | File descriptions and file versions | `buildFileDescriptions` |
@@ -297,6 +298,56 @@ language. `parTitl` always uses the other language.
 `IDNo@agency` fills the `agency` attribute of the study identifier, `@date`
 is added to production and distribution dates, and collection dates become
 `start`/`end` nodes with `@event`.
+
+### CESSDA controlled vocabularies
+
+Several questionnaire answers are loaded from the CESSDA Vocabulary API
+(`choicesByUrl`). The stored value is not always human-readable: `timeMeth`,
+`sampProcVC`, `collModeCV`, `resInstruCV` and `analyUnit` store numeric
+identifiers, `topcClas@Cessda` stores a notation, and `nation` stores an English
+country title. `lib/ddiControlledVocabularies.ts` resolves those values before
+generation:
+
+- **Pinned versions.** Each vocabulary is requested with the version pinned by
+the questionnaires, not the latest release. The numeric ids differ between
+releases and languages, so `AnalysisUnit` is fetched as `2.0.2` in French and
+`2.0.0` in English; the other vocabularies use the same version in both
+languages (`TimeMethod 1.2.3`, `SamplingProcedure 2.0.0`,
+`ModeOfCollection 5.0.0`, `TypeOfInstrument 1.1.2`,
+`TopicClassification 4.2.2`).
+- **Cross-language mapping.** A value is matched by numeric id, then by
+notation, then by normalised title. The stable notation is the key used to
+find the label in the other language.
+- **Caching and retries.** Vocabulary indexes are cached for the lifetime of the
+server process. Requests are limited to two at a time and retried, because
+the API rejects bursts. A failed request is not cached, so a later export can
+succeed.
+- **Offline fallback.** When the API cannot be reached, or a value is not found,
+the generator writes the raw stored value instead of inventing a label. An
+export therefore always remains possible.
+
+Codebook 2.6/2.5/2.1 emits the labels as follows:
+
+- `anlyUnit`, `timeMeth`, `sampProc`, `collMode` and `resInstru` are
+`conceptualTextType` elements. Each value becomes one parent element with
+repeated `concept` children, one per language, carrying `xml:lang`, `vocab`
+and `vocabURI="…?lang=fr|en"`. The parent carries `@xml:lang` and the label
+in the document language, as the CESSDA profile and the MFV reference do;
+the `concept` children add the other language. Free-text detail (`sampProc`,
+`collMode`, `resInstru`) stays a separate element.
+- `topcClas@Cessda` is a leaf, so it is repeated once per language with
+`vocab="CESSDA Topic Classification"` and the vocabulary URI. `@ID` carries
+the notation on the first language only, because `xs:ID` must be unique in
+the document.
+- `nation` is repeated once per language with `@abbr` set to the ISO 3166-1
+alpha-2 code. Labels come from `Intl.DisplayNames`; identical labels (for
+example `France`) are emitted once. Countries without a known code keep the
+stored label.
+
+Lifecycle carries a single metadata language, so it writes the label in the
+study language and attaches the vocabulary URI. Bilingual labels cannot be
+represented in the Lifecycle `CodeValueType` shape. For DDI 3.3 the label is
+the element text; for DDI 4.0 it is `StringValue`.
 
 When adding a field, check that the element and attributes exist in every
 version you enable. If not, use the existing `version === '2.1'` pattern or add
@@ -490,17 +541,16 @@ and none for the Lifecycle versions, which remain covered by their schemas.
   generators, weekly on a schedule, and on demand with an optional `strict`
   input.
 
-The generator now emits the technical attributes the profile asks for: every
-text node carries `xml:lang`, dates carry `@date`, collection dates carry
-`@event` and are split into `start`/`end` nodes, `nation` carries the ISO code
-as `@abbr`, and keywords and topics carry their vocabulary name and URI. The
-remaining violations are completeness issues that only real answers can fix —
-the CESSDA `concept` code of the analysis unit, time method, sampling
-procedure and collection mode, an author `ExtLink`, a series statement, or
-access restrictions — so the gate stays advisory: violations are published in
-the job summary rather than failing the build. Run the workflow with
-`strict: true` (or pass `--strict` locally) to enforce it once those
-constraints are met.
+The generator emits the technical attributes the profile asks for: every text
+node carries `xml:lang`, dates carry `@date`, collection dates carry `@event`
+and are split into `start`/`end` nodes, `nation` carries the ISO code as
+`@abbr`, keywords and topics carry their vocabulary name and URI, and the
+method fields carry bilingual `concept` labels resolved from the CESSDA
+vocabularies. The remaining violations are completeness issues that only real
+answers can fix — an author `ExtLink`, a series statement, or access
+restrictions — so the gate stays advisory: violations are published in the job
+summary rather than failing the build. Run the workflow with `strict: true`
+(or pass `--strict` locally) to enforce it once those constraints are met.
 
 `CMV_API_URL` and `CMV_TIMEOUT_MS` override the endpoint and the timeout.
 
@@ -560,10 +610,13 @@ The document is generated in memory for the request; nothing is written to disk.
 
 Import is not a perfect inverse of export. Known limitations:
 
-- **Controlled-vocabulary numeric codes** (`timeMeth`, `sampProcVC`,
-  `collModeCV`, `resInstruCV`, `analyUnit`) are exported as text labels.
-  Import cannot recover the original numeric CESSDA codes; numeric-looking
-  values are put in the `*VC` arrays and other text goes to the detail field.
+- **Controlled-vocabulary codes** (`timeMeth`, `sampProcVC`, `collModeCV`,
+  `resInstruCV`, `analyUnit`, `topcClas@Cessda`) are exported as human-readable
+  labels, in both languages when the schema allows it. Import keeps the label
+  in the document language; it cannot recover the original numeric id or
+  notation. A later export resolves the label again through the vocabulary
+  title index. `nation` is deduplicated by `@abbr`, and `topcClas` by `@ID` or
+  notation, so the French and English elements do not become duplicate answers.
 - **Legacy keys**: old responses may use `question10`, `analyUnit` or
   `Évaluation de la qualité des données`. Import writes the current template
   keys (`relMat@url`, `analyUnit`, `dataAppr`).

@@ -32,6 +32,11 @@ import {
   lifecycleVocabulary,
 } from './ddiLifecycleMapping';
 import { parallelLanguage } from './ddiLanguage';
+import {
+  vocabularyTermLabel,
+  vocabularyTermUri,
+  type DdiControlledVocabularySource,
+} from './ddiControlledVocabularies';
 
 const VERSION = '3.3' as const;
 
@@ -94,12 +99,21 @@ function contentNode(name: string, value: string | undefined): XmlNode | null {
 function codeValue(
   name: string,
   value: string | undefined,
+  study: LifecycleStudy,
+  source?: DdiControlledVocabularySource,
   vocabularyKey?: string
 ): XmlNode | null {
-  const vocabulary = vocabularyKey
-    ? lifecycleVocabulary(vocabularyKey)
-    : '';
-  return leaf(name, value, {
+  if (!value) return null;
+
+  const term = source ? study.vocabulary?.resolve(source, value) : undefined;
+  const label = vocabularyTermLabel(term, value, study.language);
+  const vocabulary = vocabularyTermUri(
+    term,
+    study.language,
+    vocabularyKey ? lifecycleVocabulary(vocabularyKey) : undefined
+  );
+
+  return leaf(name, label, {
     controlledVocabularyURN: vocabulary || undefined,
   });
 }
@@ -253,7 +267,16 @@ function coverageNode(
   study: LifecycleStudy,
   suffix: string
 ): XmlNode | null {
-  const subjects = [...study.inedTopics, ...study.cessdaTopics];
+  const subjects = [
+    ...study.inedTopics,
+    ...study.cessdaTopics.map((topic) =>
+      vocabularyTermLabel(
+        study.vocabulary?.resolve('topcClas@Cessda', topic),
+        topic,
+        study.language
+      )
+    ),
+  ];
   const hasTopical =
     subjects.length > 0 || study.keywords.length > 0;
   const hasSpatial =
@@ -324,7 +347,7 @@ function otherMaterialSchemeNode(study: LifecycleStudy): XmlNode | null {
   const materials = study.materials.map((material, index) =>
     branch(element('otherMaterial'), [
       identification(study, 'material', index),
-      codeValue(element('typeOfMaterial'), material.type),
+      codeValue(element('typeOfMaterial'), material.type, study),
       contentNode(element('description'), material.description),
       branch(element('citation'), [
         internationalString(element('title'), material.name, study),
@@ -391,7 +414,13 @@ function methodologyNode(study: LifecycleStudy): XmlNode | null {
   const timeMethods = study.timeMethods.map((method, index) =>
     branch(element('timeMethod'), [
       identification(study, 'timemethod', index),
-      codeValue(element('typeOfTimeMethod'), method, 'timeMethod'),
+      codeValue(
+        element('typeOfTimeMethod'),
+        method,
+        study,
+        'timeMeth',
+        'timeMethod'
+      ),
     ])
   );
 
@@ -401,6 +430,8 @@ function methodologyNode(study: LifecycleStudy): XmlNode | null {
       codeValue(
         element('typeOfSamplingProcedure'),
         procedure,
+        study,
+        'sampProcVC',
         'samplingProcedure'
       ),
       contentNode(
@@ -481,6 +512,8 @@ function collectionEvents(study: LifecycleStudy): XmlNode[] {
         codeValue(
           element('typeOfModeOfCollection'),
           mode,
+          study,
+          'collModeCV',
           'modeOfCollection'
         ),
         contentNode(
@@ -546,18 +579,25 @@ function dataCollectionNode(study: LifecycleStudy): XmlNode {
 
 function studyUnitNode(study: LifecycleStudy): XmlNode {
   const units = study.analysisUnits.map((unit) =>
-    codeValue(element('analysisUnit'), unit, 'analysisUnit')
+    codeValue(
+      element('analysisUnit'),
+      unit,
+      study,
+      'analyUnit',
+      'analysisUnit'
+    )
   );
 
   const kinds = study.kindsOfData.map((kind) =>
-    codeValue(element('kindOfData'), kind, 'kindOfData')
+    codeValue(element('kindOfData'), kind, study, undefined, 'kindOfData')
   );
 
   return branch(element('studyUnit'), [
     identification(study, 'studyunit'),
     codeValue(
       element('typeOfStudyUnit'),
-      lifecycleLabel('studyUnitType', 'Étude')
+      lifecycleLabel('studyUnitType', 'Étude'),
+      study
     ),
     citationNode(study),
     contentNode(element('abstract'), study.abstract),

@@ -28,8 +28,12 @@ import {
   valueList,
 } from './ddiXml';
 import { mappedNodes } from './ddiMapping';
-import { countryCode } from './ddiCountryCodes';
 import { parallelLanguage } from './ddiLanguage';
+import {
+  cessdaTopicClassNodes,
+  controlledConceptNodes,
+  type DdiVocabularyEnrichment,
+} from './ddiControlledVocabularies';
 
 export type { DdiVersion } from './ddiXml';
 
@@ -41,6 +45,17 @@ export interface DdiGenerationOptions {
    * answer. Defaults to `fr`.
    */
   lang?: string;
+  /**
+   * Resolved CESSDA controlled vocabularies. When omitted (for example in a
+   * pure unit test), the generator falls back to the raw stored codes.
+   */
+  vocabulary?: DdiVocabularyEnrichment;
+}
+
+interface CodebookContext {
+  version: DdiVersion;
+  lang: string;
+  vocabulary?: DdiVocabularyEnrichment;
 }
 
 const DDI_NAMESPACES: Record<DdiVersion, string> = {
@@ -193,13 +208,20 @@ interface TopicVocabulary {
 
 const TOPIC_VOCABULARIES: Record<string, TopicVocabulary> = {
   INED: { vocab: 'Ined' },
-  CESSDA: {
-    vocab: 'CESSDA',
-    vocabURI: 'https://vocabularies.cessda.eu/vocabulary/TopicClassification',
-  },
 };
 
-function topicClassNodes(value: unknown, key: string): XmlNode[] {
+function topicClassNodes(
+  value: unknown,
+  key: string,
+  context: CodebookContext
+): XmlNode[] {
+  if (key === 'CESSDA') {
+    return cessdaTopicClassNodes(value, {
+      lang: context.lang,
+      vocabulary: context.vocabulary,
+    });
+  }
+
   const vocabulary = TOPIC_VOCABULARIES[key] ?? { vocab: key };
 
   return compact(
@@ -215,7 +237,7 @@ function topicClassNodes(value: unknown, key: string): XmlNode[] {
 function buildTitleStatement(
   data: Record<string, unknown>,
   title: string,
-  version: DdiVersion
+  context: CodebookContext
 ): XmlNode | null {
   const idAgency = firstString(data, ['IDNo@agency', 'idno@agency']);
 
@@ -226,7 +248,7 @@ function buildTitleStatement(
 
   return branch('titlStmt', [
     leaf('titl', title),
-    ...mappedNodes('stdyDscr/citation/titlStmt', data, version),
+    ...mappedNodes('stdyDscr/citation/titlStmt', data, context),
     ...idNumbers,
   ]);
 }
@@ -268,7 +290,7 @@ function buildDocDescription(
 function buildStudyCitation(
   data: Record<string, unknown>,
   title: string,
-  version: DdiVersion
+  context: CodebookContext
 ): XmlNode | null {
   const authors = recordList(data.rech).map((record) =>
     personNode(
@@ -342,7 +364,7 @@ function buildStudyCitation(
   });
 
   const versions = recordList(data.verStmts).map((record) =>
-    versionStatementNode(record, version)
+    versionStatementNode(record, context.version)
   );
 
   const holdings = compact([
@@ -355,7 +377,7 @@ function buildStudyCitation(
   ]);
 
   return branch('citation', [
-    buildTitleStatement(data, title, version),
+    buildTitleStatement(data, title, context),
     branch('rspStmt', [...authors, ...referents, ...contributors]),
     branch('prodStmt', [
       ...producers,
@@ -432,12 +454,12 @@ function collectionDateNodes(value: unknown): XmlNode[] {
 
 function buildStudyInfo(
   data: Record<string, unknown>,
-  version: DdiVersion
+  context: CodebookContext
 ): XmlNode | null {
   const subjectChildren = compact([
     ...keywordNodes(data.keywords),
-    ...topicClassNodes(data['topcClas@Ined'], 'INED'),
-    ...topicClassNodes(data['topcClas@Cessda'], 'CESSDA'),
+    ...topicClassNodes(data['topcClas@Ined'], 'INED', context),
+    ...topicClassNodes(data['topcClas@Cessda'], 'CESSDA', context),
   ]);
 
   const timePeriods = recordList(data.timePrd).map((record) => {
@@ -456,7 +478,7 @@ function buildStudyInfo(
   const summaryChildren = compact([
     ...timePeriods,
     ...collectionDates,
-    ...mappedNodes('stdyDscr/stdyInfo/sumDscr', data, version),
+    ...mappedNodes('stdyDscr/stdyInfo/sumDscr', data, context),
   ]);
 
   const shortCitation = firstString(data, ['citCOURT']);
@@ -471,7 +493,7 @@ function buildStudyInfo(
 
 function buildMethod(
   data: Record<string, unknown>,
-  version: DdiVersion
+  context: CodebookContext
 ): XmlNode | null {
   const dataCollectors = recordList(data.dataCollectors).map((record) => {
     const name = firstString(record, ['dataCollector', 'name']);
@@ -484,26 +506,35 @@ function buildMethod(
     });
   });
 
-  const timeMethods = valueList(data.timeMeth, ['timeMeth', 'value', 'title'])
-    .map((method) => leaf('timeMeth', method));
+  const timeMethods = controlledConceptNodes(
+    'timeMeth',
+    data.timeMeth,
+    'timeMeth',
+    { lang: context.lang, vocabulary: context.vocabulary }
+  );
 
   const samplingProcedures = compact([
-    ...valueList(data.sampProcVC, ['sampProcVC', 'value', 'title']).map(
-      (procedure) => leaf('sampProc', procedure)
-    ),
+    ...controlledConceptNodes('sampProc', data.sampProcVC, 'sampProcVC', {
+      lang: context.lang,
+      vocabulary: context.vocabulary,
+    }),
     leaf('sampProc', data.sampProc),
   ]);
 
   const collectionModes = compact([
-    ...valueList(data.collModeCV, ['collModeCV', 'value', 'title']).map(
-      (mode) => leaf('collMode', mode)
-    ),
+    ...controlledConceptNodes('collMode', data.collModeCV, 'collModeCV', {
+      lang: context.lang,
+      vocabulary: context.vocabulary,
+    }),
     leaf('collMode', data.collMode),
   ]);
 
   const instruments = compact([
-    ...valueList(data.resInstruCV, ['resInstruCV', 'value', 'title']).map(
-      (instrument) => leaf('resInstru', instrument)
+    ...controlledConceptNodes(
+      'resInstru',
+      data.resInstruCV,
+      'resInstruCV',
+      { lang: context.lang, vocabulary: context.vocabulary }
     ),
     leaf('resInstru', data.resInstru),
   ]);
@@ -522,12 +553,12 @@ function buildMethod(
 
   const analysisInfo = branch(
     'anlyInfo',
-    mappedNodes('stdyDscr/method/anlyInfo', data, version)
+    mappedNodes('stdyDscr/method/anlyInfo', data, context)
   );
 
   return branch('method', [
     dataCollection,
-    ...mappedNodes('stdyDscr/method', data, version),
+    ...mappedNodes('stdyDscr/method', data, context),
     analysisInfo,
   ]);
 }
@@ -653,15 +684,20 @@ export function generateDdiCodebook(
 ): string {
   const { version } = options;
   const lang = firstString(data, ['lang']) || cleanText(options.lang) || 'fr';
+  const context: CodebookContext = {
+    version,
+    lang,
+    vocabulary: options.vocabulary,
+  };
   const title =
     firstString(data, ['titl', 'title']) ||
     options.fallbackTitle ||
     'Étude sans titre';
 
   const standardStudyDescription = branch('stdyDscr', [
-    buildStudyCitation(data, title, version),
-    buildStudyInfo(data, version),
-    buildMethod(data, version),
+    buildStudyCitation(data, title, context),
+    buildStudyInfo(data, context),
+    buildMethod(data, context),
     buildAccess(data),
     buildRelatedMaterials(data),
   ]);

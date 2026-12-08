@@ -104,6 +104,93 @@ function splitList(value: string): string[] {
     .filter(Boolean);
 }
 
+function preferredLanguage(language: string): string {
+  return language.toLowerCase().startsWith('en') ? 'en' : 'fr';
+}
+
+/** Text of an element, or of its `concept` child in the document language. */
+function conceptText(value: unknown, language: string): string {
+  const record = firstRecord(value);
+  const concepts = records(record.concept);
+  if (concepts.length === 0) return textOf(value);
+
+  const preferred = preferredLanguage(language);
+  const match = concepts.find(
+    (concept) => attr(concept, 'lang') === preferred
+  );
+
+  return textOf(match ?? concepts[0]);
+}
+
+/** Whether an element carries a controlled-vocabulary `concept` child. */
+function hasConcept(value: unknown): boolean {
+  return records(firstRecord(value).concept).length > 0;
+}
+
+/**
+ * Select the elements written in the document language.
+ *
+ * Our bilingual exports repeat the same element per language. When no element
+ * matches (a file produced by another tool, for example), every element is
+ * returned so the import stays tolerant.
+ */
+function preferredElements(value: unknown, language: string): XmlRecord[] {
+  const all = records(value);
+  const preferred = preferredLanguage(language);
+  const matching = all.filter((node) => {
+    const nodeLang = attr(node, 'lang');
+    return !nodeLang || nodeLang === preferred;
+  });
+
+  return matching.length > 0 ? matching : all;
+}
+
+/** Import `nation` elements, deduplicated by ISO code. */
+function importNationValues(value: unknown, language: string): string[] {
+  const values: string[] = [];
+  const seen = new Set<string>();
+
+  for (const node of preferredElements(value, language)) {
+    const text = conceptText(node, language);
+    if (!text) continue;
+
+    const key = attr(node, 'abbr') || text;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    values.push(text);
+  }
+
+  return values;
+}
+
+/** Import `conceptualTextType` elements, one value per element. */
+function importConceptValues(value: unknown, language: string): string[] {
+  return records(value)
+    .map((node) => conceptText(node, language))
+    .filter(Boolean);
+}
+
+/** Split controlled-vocabulary elements from free-text detail elements. */
+function splitConceptValues(
+  value: unknown,
+  language: string
+): { concepts: string[]; details: string[] } {
+  const concepts: string[] = [];
+  const details: string[] = [];
+
+  for (const node of records(value)) {
+    const text = conceptText(node, language);
+    if (!text) continue;
+
+    // An unenriched export keeps the raw code as plain text; numeric codes are
+    // still controlled-vocabulary values, not free-text detail.
+    if (hasConcept(node) || /^\d+$/.test(text)) concepts.push(text);
+    else details.push(text);
+  }
+
+  return { concepts, details };
+}
+
 function setString(
   data: Record<string, unknown>,
   key: string,
@@ -136,14 +223,23 @@ function applyMappedFields(
   data: Record<string, unknown>,
   parentRecord: XmlRecord,
   version: DdiVersion,
-  parent: string
+  parent: string,
+  language: string
 ): void {
   for (const mapping of DDI_FIELD_MAPPINGS) {
     if (mapping.parent !== parent) continue;
     if (mapping.versions && !mapping.versions.includes(version)) continue;
 
     if (mapping.kind === 'list') {
-      const values = list(parentRecord[mapping.element]).map((value) =>
+      const source = parentRecord[mapping.element];
+      const rawValues =
+        mapping.key === 'nation'
+          ? importNationValues(source, language)
+          : mapping.key === 'analyUnit'
+            ? importConceptValues(source, language)
+            : list(source);
+
+      const values = rawValues.map((value) =>
         mapping.numeric ? toScalar(value) : value
       );
 
@@ -166,22 +262,6 @@ function splitRange(value: string): [string, string] {
   const match = value.match(/^(.+?)\s+[-–—]\s+(.+)$/);
   if (!match) return [value.trim(), ''];
   return [match[1].trim(), match[2].trim()];
-}
-
-function partitionNumeric(values: string[]): {
-  numeric: number[];
-  textual: string[];
-} {
-  const numeric: number[] = [];
-  const textual: string[] = [];
-
-  for (const value of values) {
-    const text = value.trim();
-    if (/^\d+$/.test(text)) numeric.push(Number(text));
-    else if (text) textual.push(text);
-  }
-
-  return { numeric, textual };
 }
 
 function mapVersionStatement(
@@ -303,17 +383,17 @@ export function importDdiCodebook(xml: string): DdiImportResult {
       ''
     ) || '';
 
+  const language =
+    attr(root, 'lang') || attr(resolvedTitleStmt.titl, 'lang') || 'fr';
+
   setString(data, 'titl', title);
-  setString(
-    data,
-    'lang',
-    attr(root, 'lang') || attr(resolvedTitleStmt.titl, 'lang')
-  );
+  setString(data, 'lang', language);
   applyMappedFields(
     data,
     resolvedTitleStmt,
     version,
-    'stdyDscr/citation/titlStmt'
+    'stdyDscr/citation/titlStmt',
+    language
   );
 
   // A DOI is often repeated in the documentation statement only, so both
@@ -530,7 +610,7 @@ export function importDdiCodebook(xml: string): DdiImportResult {
   const inedTopics: string[] = [];
   const cessdaTopics: string[] = [];
 
-  for (const node of records(subject.topcClas)) {
+  for (const node of preferredElements(subject.topcClas, language)) {
     const text = textOf(node);
     if (!text) continue;
 
@@ -614,7 +694,13 @@ export function importDdiCodebook(xml: string): DdiImportResult {
 
   setList(data, 'collDate', collectionDates);
 
-  applyMappedFields(data, summary, version, 'stdyDscr/stdyInfo/sumDscr');
+  applyMappedFields(
+    data,
+    summary,
+    version,
+    'stdyDscr/stdyInfo/sumDscr',
+    language
+  );
 
   for (const note of list(studyInfo.notes)) {
     const shortCitation = note.match(/^Citation courte\s*:\s*(.+)$/i);
@@ -631,7 +717,7 @@ export function importDdiCodebook(xml: string): DdiImportResult {
 
   // Method.
   const method = firstRecord(study.method);
-  applyMappedFields(data, method, version, 'stdyDscr/method');
+  applyMappedFields(data, method, version, 'stdyDscr/method', language);
   const dataCollection = firstRecord(method.dataColl);
 
   const dataCollectors = records(dataCollection.dataCollector)
@@ -650,7 +736,9 @@ export function importDdiCodebook(xml: string): DdiImportResult {
 
   setList(data, 'dataCollectors', dataCollectors);
 
-  const timeMethods = list(dataCollection.timeMeth).map(toScalar);
+  const timeMethods = records(dataCollection.timeMeth)
+    .map((node) => conceptText(node, language))
+    .map(toScalar);
   setList(data, 'timeMeth', timeMethods);
 
   setString(data, 'frequenc', textOf(dataCollection.frequenc));
@@ -658,23 +746,29 @@ export function importDdiCodebook(xml: string): DdiImportResult {
   setString(data, 'weight', textOf(dataCollection.weight));
   setString(data, 'cleanOps', textOf(dataCollection.cleanOps));
 
-  const samplingProcedures = list(dataCollection.sampProc);
-  const sampling = partitionNumeric(samplingProcedures);
-  setList(data, 'sampProcVC', sampling.numeric);
-  setString(data, 'sampProc', sampling.textual.join('\n'));
+  const sampling = splitConceptValues(dataCollection.sampProc, language);
+  setList(data, 'sampProcVC', sampling.concepts.map(toScalar));
+  setString(data, 'sampProc', sampling.details.join('\n'));
 
-  const collectionModes = list(dataCollection.collMode);
-  const modes = partitionNumeric(collectionModes);
-  setList(data, 'collModeCV', modes.numeric);
-  setString(data, 'collMode', modes.textual.join('\n'));
+  const modes = splitConceptValues(dataCollection.collMode, language);
+  setList(data, 'collModeCV', modes.concepts.map(toScalar));
+  setString(data, 'collMode', modes.details.join('\n'));
 
-  const instruments = list(dataCollection.resInstru);
-  const instrumentValues = partitionNumeric(instruments);
-  setList(data, 'resInstruCV', instrumentValues.numeric);
-  setString(data, 'resInstru', instrumentValues.textual.join('\n'));
+  const instrumentValues = splitConceptValues(
+    dataCollection.resInstru,
+    language
+  );
+  setList(data, 'resInstruCV', instrumentValues.concepts.map(toScalar));
+  setString(data, 'resInstru', instrumentValues.details.join('\n'));
 
   const analysisInfo = firstRecord(method.anlyInfo);
-  applyMappedFields(data, analysisInfo, version, 'stdyDscr/method/anlyInfo');
+  applyMappedFields(
+    data,
+    analysisInfo,
+    version,
+    'stdyDscr/method/anlyInfo',
+    language
+  );
 
   // Data access.
   const dataAccess = firstRecord(study.dataAccs);

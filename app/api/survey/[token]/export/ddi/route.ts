@@ -3,6 +3,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import adminsData from '@/data/admins.json';
 import { generateDdiCodebook } from '@/lib/ddi';
+import { enrichDdiData } from '@/lib/ddiControlledVocabularies';
 import type {
   DdiExportVersion,
   DdiLifecycleVersion,
@@ -101,11 +102,15 @@ export async function GET(
     }
 
     const responses = responsesData as Record<string, unknown>;
+    // Resolve the CESSDA controlled vocabularies before generating: the DDI
+    // builders are synchronous and need the human-readable labels up front.
+    const vocabulary = await enrichDdiData(responses);
     const options = {
       fallbackTitle: instance.name,
       // Used only when the instance has no `lang` answer yet (old instances,
       // or a form that was never saved after the defaults were added).
       lang: questionnaireLanguage(instance.questionnaire),
+      vocabulary,
     };
 
     const content =

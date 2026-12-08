@@ -25,6 +25,11 @@ import {
   lifecycleVocabulary,
 } from './ddiLifecycleMapping';
 import { parallelLanguage } from './ddiLanguage';
+import {
+  vocabularyTermLabel,
+  vocabularyTermUri,
+  type DdiControlledVocabularySource,
+} from './ddiControlledVocabularies';
 
 const VERSION = '4.0' as const;
 
@@ -48,12 +53,22 @@ function langStrings(
   return value ? [langString(value, language)] : undefined;
 }
 
-function codeValue(value: string, vocabularyKey?: string): JsonObject {
-  const vocabulary = vocabularyKey
-    ? lifecycleVocabulary(vocabularyKey)
-    : '';
+function codeValue(
+  value: string,
+  study: LifecycleStudy,
+  source?: DdiControlledVocabularySource,
+  vocabularyKey?: string
+): JsonObject {
+  const term = source ? study.vocabulary?.resolve(source, value) : undefined;
+  const label = vocabularyTermLabel(term, value, study.language);
+  const vocabulary = vocabularyTermUri(
+    term,
+    study.language,
+    vocabularyKey ? lifecycleVocabulary(vocabularyKey) : undefined
+  );
+
   return {
-    StringValue: value,
+    StringValue: label,
     ...(vocabulary ? { ControlledVocabularyURI: vocabulary } : {}),
   };
 }
@@ -144,7 +159,8 @@ function citation(study: LifecycleStudy): JsonObject {
       PublisherName: bibliographicName(person, study),
       PublisherRole: [
         codeValue(
-          person.role || lifecycleLabel('producerRole', 'Producteur')
+          person.role || lifecycleLabel('producerRole', 'Producteur'),
+          study
         ),
       ],
     })),
@@ -154,7 +170,8 @@ function citation(study: LifecycleStudy): JsonObject {
         codeValue(
           distributor.abbr ||
             distributor.localId ||
-            lifecycleLabel('distributorRole', 'Diffuseur')
+            lifecycleLabel('distributorRole', 'Diffuseur'),
+          study
         ),
       ],
     })),
@@ -164,14 +181,15 @@ function citation(study: LifecycleStudy): JsonObject {
     ...study.contributors.map((person) => ({
       ContributorName: bibliographicName(person, study),
       ...(person.role
-        ? { ContributorRole: [codeValue(person.role)] }
+        ? { ContributorRole: [codeValue(person.role, study)] }
         : {}),
     })),
     ...study.referents.map((name) => ({
       ContributorName: bibliographicName({ name }, study),
       ContributorRole: [
         codeValue(
-          lifecycleLabel('referentRole', 'Ingénieur référent')
+          lifecycleLabel('referentRole', 'Ingénieur référent'),
+          study
         ),
       ],
     })),
@@ -183,7 +201,8 @@ function citation(study: LifecycleStudy): JsonObject {
             lifecycleLabel(
               'metadataTeamRole',
               'Production des métadonnées'
-            )
+            ),
+          study
         ),
       ],
     })),
@@ -216,13 +235,13 @@ function citation(study: LifecycleStudy): JsonObject {
     ...(publishers.length > 0 ? { Publisher: publishers } : {}),
     ...(contributors.length > 0 ? { Contributor: contributors } : {}),
     ...(publicationDate ? { PublicationDate: publicationDate } : {}),
-    Language: [codeValue(study.language)],
+    Language: [codeValue(study.language, study)],
     ...(study.doi
       ? {
           InternationalIdentifier: [
             {
               IdentifierContent: study.doi,
-              ManagingAgency: codeValue('DOI'),
+              ManagingAgency: codeValue('DOI', study),
             },
           ],
         }
@@ -234,7 +253,16 @@ function coverage(
   study: LifecycleStudy,
   prefix: string
 ): JsonObject | undefined {
-  const subjects = [...study.inedTopics, ...study.cessdaTopics];
+  const subjects = [
+    ...study.inedTopics,
+    ...study.cessdaTopics.map((topic) =>
+      vocabularyTermLabel(
+        study.vocabulary?.resolve('topcClas@Cessda', topic),
+        topic,
+        study.language
+      )
+    ),
+  ];
 
   const topical =
     subjects.length > 0 || study.keywords.length > 0
@@ -326,7 +354,9 @@ function fundingInformation(study: LifecycleStudy): JsonObject[] | undefined {
 
   return study.funders.map((funder) => ({
     Description: langStrings(funder.name, study.language),
-    ...(funder.role ? { FunderRole: codeValue(funder.role) } : {}),
+    ...(funder.role
+      ? { FunderRole: codeValue(funder.role, study) }
+      : {}),
     ...(funder.grant ? { GrantNumber: [funder.grant] } : {}),
   }));
 }
@@ -335,7 +365,7 @@ function otherMaterials(study: LifecycleStudy): JsonObject[] {
   return study.materials.map((material, index) => ({
     $type: 'OtherMaterial',
     ...identifier(study, 'material', index),
-    TypeOfMaterial: codeValue(material.type),
+    TypeOfMaterial: codeValue(material.type, study),
     ...(material.description
       ? {
           Description: langStrings(
@@ -412,13 +442,20 @@ function universe(study: LifecycleStudy): JsonObject {
 function methodology(study: LifecycleStudy): JsonObject | undefined {
   const timeMethods = study.timeMethods.map((method, index) => ({
     ...identifier(study, 'timemethod', index),
-    TypeOfTimeMethod: codeValue(method, 'timeMethod'),
+    TypeOfTimeMethod: codeValue(
+      method,
+      study,
+      'timeMeth',
+      'timeMethod'
+    ),
   }));
 
   const sampling = study.samplingProcedures.map((procedure, index) => ({
     ...identifier(study, 'sampling', index),
     TypeOfSamplingProcedure: codeValue(
       procedure,
+      study,
+      'sampProcVC',
       'samplingProcedure'
     ),
     ...(index === 0 && study.samplingDetail
@@ -505,6 +542,8 @@ function collectionEvents(study: LifecycleStudy): JsonObject[] {
       ),
       TypeOfModeOfCollection: codeValue(
         mode,
+        study,
+        'collModeCV',
         'modeOfCollection'
       ),
       ...(modeIndex === 0 && study.collectionModeDetail
@@ -593,10 +632,10 @@ function dataCollection(study: LifecycleStudy): JsonObject {
 
 function studyUnit(study: LifecycleStudy): JsonObject {
   const units = study.analysisUnits.map((unit) =>
-    codeValue(unit, 'analysisUnit')
+    codeValue(unit, study, 'analyUnit', 'analysisUnit')
   );
   const kinds = study.kindsOfData.map((kind) =>
-    codeValue(kind, 'kindOfData')
+    codeValue(kind, study, undefined, 'kindOfData')
   );
   const materialScheme = otherMaterialScheme(study);
 
@@ -605,7 +644,8 @@ function studyUnit(study: LifecycleStudy): JsonObject {
     ...identifier(study, 'studyunit'),
     Lang: study.language,
     TypeOfStudyUnit: codeValue(
-      lifecycleLabel('studyUnitType', 'Étude')
+      lifecycleLabel('studyUnitType', 'Étude'),
+      study
     ),
     Citation: citation(study),
     ...(study.abstract

@@ -196,7 +196,7 @@ producing a half-valid document.
   The vocabulary URI is preserved: `vocabURI` in Codebook,
   `controlledVocabularyURN`/`ControlledVocabularyURN` in Lifecycle.
 - INED and CESSDA topics are two facets of one concept. Codebook keeps two
-  facets with `vocab="INED"` and `vocab="CESSDA"`, which the importer uses to
+  facets with `vocab="Ined"` and `vocab="CESSDA Topic Classification"`, which the importer uses to
   restore the right key. Lifecycle has one `Subject` list, so both facets are
   merged, INED first, and the original order is preserved. Merging is
   deliberate: inventing a vocabulary URI for the INED facet would assert a
@@ -206,9 +206,11 @@ producing a half-valid document.
   `lib/ddiCountryCodes.ts` is generated from that same vocabulary and resolves
   the label to its ISO 3166-1 code, which Codebook writes as `nation/@abbr`
   and Lifecycle as `CountryCode`/`countryCode`. Values that are already codes
-  pass through; unknown labels are left without a code, never guessed. The
-  descriptive spatial coverage (`geogCover`, plus `Pays : …`) always keeps the
-  label.
+  pass through; unknown labels are left without a code, never guessed. Codebook
+  repeats `nation` once per language, with `xml:lang` and the same `@abbr`, and
+  derives the labels from `Intl.DisplayNames`; identical labels are emitted
+  once. The descriptive spatial coverage (`geogCover`, plus `Pays : …`) always
+  keeps the label.
 - The universe is always emitted in Lifecycle, even when `universe` is empty.
   The universe is where Lifecycle expects the population, geography and time
   periods to live, and the 3.3 study unit is expected to reference one;
@@ -258,13 +260,15 @@ SurveyJS group with attributes (`timePrd@start`, `collDate@event`…).
 ## 7. Method and collection events
 
 - Vocabulary-backed answers (`collModeCV`, `timeMeth`, `sampProcVC`,
-  `analyUnit`, `dataKind`) are stored as codes. Lifecycle writes the code as
-  the value and attaches the matching CESSDA vocabulary URI (`vocabularies` in
-  the mapping file), which is the only way to keep a bare number meaningful.
-  Codebook has no vocabulary mechanism for these elements, so it writes the
-  code as text; the importer turns purely numeric values back into numbers.
-  `resInstruCV` is not written in Lifecycle because an instrument code needs an
-  instrument scheme (see below).
+  `analyUnit`, `dataKind`) are stored as CESSDA ids or notations. Before
+  generation, `lib/ddiControlledVocabularies.ts` resolves them to French and
+  English labels. Codebook writes the labels as repeated `concept` children
+  (with `vocab` and `vocabURI`) for `anlyUnit`, `timeMeth`, `sampProc`,
+  `collMode` and `resInstru`; Lifecycle writes the study-language label and
+  attaches the matching CESSDA vocabulary URI (`vocabularies` in the mapping
+  file). An unresolved value falls back to the raw stored code. `resInstruCV`
+  is not written in Lifecycle because an instrument code needs an instrument
+  scheme (see below).
 - Free-text detail (`collMode`, `resInstru`, `sampProc`) is attached to the
   first corresponding repeated element in Lifecycle: the `Description` of the
   first collection mode and of the first sampling procedure. Instrument text
@@ -390,9 +394,14 @@ produced by other tools:
   `othId` stays a contributor. Unknown `topcClas` vocabularies are imported as
   INED topics with a warning instead of being dropped.
 - Repeated `sampProc`, `collMode` and `resInstru` values are partitioned into
-  numeric codes (`sampProcVC`, `collModeCV`, `resInstruCV`) and free text
-  (`sampProc`, `collMode`, `resInstru`). This is why Codebook writes the codes
-  as text: the numeric types are repaired on import, not stored in the XML.
+  controlled-vocabulary concepts (`sampProcVC`, `collModeCV`, `resInstruCV`)
+  and free text (`sampProc`, `collMode`, `resInstru`). A value is a concept
+  when it has a `concept` child or is purely numeric (an unenriched export).
+  The importer keeps the preferred-language label; numeric types are no longer
+  recovered from the XML.
+- Bilingual exports are imported in the document language: `concept` children
+  and repeated `topcClas`/`nation` elements are filtered by `xml:lang`, then
+  `nation` is deduplicated by `@abbr` and `topcClas` by `@ID` or notation.
 - `timePrd`, `collDate`, `relMat` and `relStdy` are split back on the
   `—`/`-` separators used at export.
 - `dataAccs` present → `madProgedo = true`. The reverse is not exact: a `false`
@@ -446,6 +455,7 @@ instead of relying on manual spot checks.
 | File metadata is summarised in Lifecycle | File details and file version statements are textual or absent | No file object in the exported subset |
 | Unparseable dates are dropped in Lifecycle | Some values disappear from Lifecycle exports | Writing a non-date is worse; Codebook keeps the raw text |
 | No `$schema` in 4.0 JSON | Consumers must know the schema | The published URL is not reliable; CI uses a vendored copy |
+| Bilingual labels cannot be represented in Lifecycle | Lifecycle exports one label in the study language | `CodeValueType` has no language attribute |
 
 These limits are preferable to inventing identifiers, vocabularies or
 structures that the source data cannot support: an export that is valid,
@@ -488,7 +498,6 @@ answers. What remains is source data, not a generator bug:
 
 | Remaining profile node | Why it is not fabricated |
 | --- | --- |
-| `concept` under `anlyUnit`, `timeMeth`, `sampProc`, `collMode` | The CESSDA vocabulary code is not stored next to the label |
 | `AuthEnty/ExtLink` | The questionnaire has no author identifier (for example an ORCID) |
 | `serStmt` | A study is not attached to a series |
 | `useStmt/restrctn` | The access conditions are a per-study legal statement |
@@ -501,8 +510,8 @@ profile.
 Filling these with constants would make the indicator green while making the
 metadata less true. The fields that can be derived from the answers are now
 generated (`xml:lang`, `@date`, `@event`, `nation@abbr`, vocabulary names and
-URIs), and the questionnaires now carry `lang`, `IDNo@agency` and a default
-`dataKind`. The remaining nodes need new questions or real answers. Until
+URIs, bilingual `concept` labels), and the questionnaires now carry `lang`,
+`IDNo@agency` and a default `dataKind`. The remaining nodes need new questions or real answers. Until
 then, a red indicator that names the exact missing nodes is more useful than
 a green one that hides them. `scripts/cmv-validate.ts --strict` and the
 workflow's `strict` input provide the blocking gate for the day those fields

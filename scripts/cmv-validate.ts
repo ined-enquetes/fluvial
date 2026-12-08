@@ -24,6 +24,7 @@
 import { appendFileSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { generateDdiCodebook } from '../lib/ddi';
+import { enrichDdiData } from '../lib/ddiControlledVocabularies';
 import {
   CMV_GATE,
   CmvError,
@@ -105,11 +106,13 @@ async function main(): Promise<void> {
     const data = JSON.parse(
       readFileSync(join(fixturesDir, file), 'utf8')
     ) as Record<string, unknown>;
+    const vocabulary = await enrichDdiData(data);
 
     for (const version of versions) {
       const xml = generateDdiCodebook(data, {
         version,
         fallbackTitle: fixture,
+        vocabulary,
       });
 
       try {

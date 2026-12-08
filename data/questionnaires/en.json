@@ -460,7 +460,7 @@
             "Item 3"
           ],
           "choicesByUrl": {
-            "url": "https://vocabularies.cessda.eu/v2/codes/AnalysisUnit/2.0.2/en/",
+            "url": "https://vocabularies.cessda.eu/v2/codes/AnalysisUnit/2.0.0/en/",
             "titleName": "title"
           },
           "placeholder": "Choose an item."

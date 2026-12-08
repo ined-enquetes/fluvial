@@ -47,6 +47,7 @@ développement à vérifier que les fichiers générés sont valides.
 | `app/api/survey/[token]/validate/ddi/route.ts` | Point d'accès de validation CESSDA CMV protégé par l'administrateur. |
 | `lib/ddiCmv.ts` | Client du CESSDA Metadata Validator (DDI 2.6 / 2.5, gate `STANDARD`). |
 | `lib/ddiCountryCodes.ts` | Table générée libellé → code ISO 3166-1 pour `nation@abbr` et `CountryCode` en Lifecycle. |
+| `lib/ddiControlledVocabularies.ts` | Résout les identifiants et notations des vocabulaires contrôlés CESSDA stockés par les questionnaires en libellés français et anglais. |
 | `scripts/ddi-country-codes.js` | Régénère cette table depuis le vocabulaire pays du CESSDA. |
 | `app/admin/page.tsx` | Sélecteur de version, liens de documentation, boutons d'export, d'import et de validation CMV. |
 | `data/questionnaires/*.json` | Questionnaires SurveyJS ; les `name` des questions deviennent les clés JSON. |
@@ -274,7 +275,7 @@ plusieurs clés JSON, des groupes répétés ou de la validation :
 | Mots-clés et thématiques INED/CESSDA | `keywordNodes` / `topicClassNodes` |
 | Périodes temporelles et dates de collecte avec attributs | `buildStudyInfo` |
 | Collecteurs de données avec abréviation/affiliation | `buildMethod` |
-| Champs à vocabulaire contrôlé (`sampProcVC`, `collModeCV`, `resInstruCV`, `timeMeth`) | `buildMethod` |
+| Champs à vocabulaire contrôlé (`sampProcVC`, `collModeCV`, `resInstruCV`, `timeMeth`, `analyUnit`) | `buildMethod` / `controlledConceptNodes` |
 | Indicateur d'accès aux données (`madProgedo`) | `buildAccess` |
 | Matériaux associés, études associées, bibliographies | `buildRelatedMaterials` |
 | Descriptions de fichiers et versions de fichiers | `buildFileDescriptions` |
@@ -311,6 +312,57 @@ questionnaire. `parTitl` utilise toujours l’autre langue.
 `IDNo@agency` remplit l’attribut `agency` de l’identifiant d’étude, `@date`
 est ajouté aux dates de production et de distribution, et les dates de
 collecte deviennent des nœuds `start`/`end` avec `@event`.
+
+### Vocabulaires contrôlés CESSDA
+
+Plusieurs réponses du questionnaire sont chargées depuis l'API des
+vocabulaires CESSDA (`choicesByUrl`). La valeur stockée n'est pas toujours
+lisible : `timeMeth`, `sampProcVC`, `collModeCV`, `resInstruCV` et `analyUnit`
+stockent des identifiants numériques, `topcClas@Cessda` stocke une notation et
+`nation` stocke un titre anglais. `lib/ddiControlledVocabularies.ts` résout ces
+valeurs avant la génération :
+
+- **Versions figées.** Chaque vocabulaire est interrogé dans la version figée
+par les questionnaires, pas dans la dernière version publiée. Les
+identifiants numériques changent selon la version et la langue :
+`AnalysisUnit` est donc demandé en `2.0.2` en français et en `2.0.0` en
+anglais ; les autres vocabulaires utilisent la même version dans les deux
+langues (`TimeMethod 1.2.3`, `SamplingProcedure 2.0.0`,
+`ModeOfCollection 5.0.0`, `TypeOfInstrument 1.1.2`,
+`TopicClassification 4.2.2`).
+- **Correspondance entre langues.** Une valeur est cherchée par identifiant
+numérique, puis par notation, puis par titre normalisé. La notation stable
+sert de clé pour retrouver le libellé dans l'autre langue.
+- **Cache et nouvelles tentatives.** Les index des vocabulaires sont mis en
+cache pour la durée de vie du processus serveur. Les requêtes sont limitées à
+deux à la fois et réessayées, car l'API refuse les rafales. Un échec n'est pas
+mis en cache : un export ultérieur peut réussir.
+- **Repli hors ligne.** Si l'API est injoignable ou si une valeur est
+introuvable, le générateur écrit la valeur brute au lieu d'inventer un
+libellé. Un export reste donc toujours possible.
+
+Codebook 2.6/2.5/2.1 émet les libellés ainsi :
+
+- `anlyUnit`, `timeMeth`, `sampProc`, `collMode` et `resInstru` sont des
+éléments `conceptualTextType`. Chaque valeur devient un élément parent avec
+des enfants `concept` répétés, un par langue, portant `xml:lang`, `vocab` et
+`vocabURI="…?lang=fr|en"`. Le parent porte `@xml:lang` et le libellé dans
+la langue du document, comme le demande le profil CESSDA et comme le fait la
+référence MFV ; les enfants `concept` ajoutent l'autre langue. Le détail libre
+(`sampProc`, `collMode`, `resInstru`) reste un élément séparé.
+- `topcClas@Cessda` est une feuille : l'élément est répété une fois par langue
+avec `vocab="CESSDA Topic Classification"` et l'URI du vocabulaire. `@ID`
+porte la notation sur la première langue seulement, car `xs:ID` doit être
+unique dans le document.
+- `nation` est répété une fois par langue avec `@abbr` contenant le code ISO
+3166-1 alpha-2. Les libellés viennent de `Intl.DisplayNames` ; les libellés
+identiques (par exemple `France`) ne sont émis qu'une fois. Un pays sans code
+connu conserve le libellé stocké.
+
+Lifecycle ne porte qu'une langue de métadonnées : il écrit donc le libellé dans
+la langue de l'étude et attache l'URI du vocabulaire. Les libellés bilingues ne
+peuvent pas être représentés dans la forme `CodeValueType` de Lifecycle. En DDI
+3.3 le libellé est le texte de l'élément ; en DDI 4.0 c'est `StringValue`.
 
 Lors de l'ajout d'un champ, vérifiez que l'élément et ses attributs existent
 dans chaque version activée. Sinon, utilisez le motif existant
@@ -519,15 +571,15 @@ leurs schémas.
 Le générateur émet désormais les attributs techniques demandés par le profil :
 chaque nœud textuel porte `xml:lang`, les dates portent `@date`, les dates de
 collecte portent `@event` et sont séparées en nœuds `start`/`end`, `nation`
-porte le code ISO dans `@abbr`, et les mots-clés et thèmes portent le nom et
-l’URI de leur vocabulaire. Les violations restantes relèvent de la complétude
-des métadonnées et ne peuvent être corrigées qu’avec de vraies réponses : le
-code CESSDA `concept` de l’unité d’analyse, de la méthode temporelle, de la
-procédure d’échantillonnage et du mode de collecte, un `ExtLink` d’auteur, une
-mention de série ou des restrictions d’accès. Le gate reste donc indicatif :
-les violations sont publiées dans le résumé du job plutôt que de faire échouer
-la construction. Lancer le workflow avec `strict: true` (ou `--strict` en
-local) rend le contrôle bloquant une fois ces contraintes satisfaites.
+porte le code ISO dans `@abbr`, les mots-clés et thèmes portent le nom et
+l’URI de leur vocabulaire, et les champs de méthode portent des libellés
+bilingues `concept` résolus depuis les vocabulaires CESSDA. Les violations
+restantes relèvent de la complétude des métadonnées et ne peuvent être
+corrigées qu’avec de vraies réponses : un `ExtLink` d’auteur, une mention de
+série ou des restrictions d’accès. Le gate reste donc indicatif : les
+violations sont publiées dans le résumé du job plutôt que de faire échouer la
+construction. Lancer le workflow avec `strict: true` (ou `--strict` en local)
+rend le contrôle bloquant une fois ces contraintes satisfaites.
 
 `CMV_API_URL` et `CMV_TIMEOUT_MS` permettent de changer l’URL et le délai
 d’attente.
@@ -592,11 +644,14 @@ disque.
 
 L'import n'est pas l'inverse parfait de l'export. Limites connues :
 
-- **Codes numériques des vocabulaires contrôlés** (`timeMeth`, `sampProcVC`,
-  `collModeCV`, `resInstruCV`, `analyUnit`) : ils sont exportés sous forme de
-  libellés texte. L'import ne peut pas retrouver les codes numériques CESSDA
-  d'origine ; les valeurs d'apparence numérique sont placées dans les tableaux
-  `*VC` et les autres textes vont dans le champ de détail.
+- **Codes des vocabulaires contrôlés** (`timeMeth`, `sampProcVC`,
+  `collModeCV`, `resInstruCV`, `analyUnit`, `topcClas@Cessda`) : ils sont
+  exportés sous forme de libellés lisibles, dans les deux langues lorsque le
+  schéma le permet. L'import conserve le libellé dans la langue du document ; il
+  ne peut pas retrouver l'identifiant numérique ni la notation d'origine. Un
+  export ultérieur résout à nouveau le libellé par l'index des titres. `nation`
+  est dédupliqué par `@abbr` et `topcClas` par `@ID` ou notation, afin que les
+  éléments français et anglais ne deviennent pas des réponses en double.
 - **Clés historiques** : d'anciennes réponses peuvent utiliser `question10`,
   `analyUnit` ou `Évaluation de la qualité des données`. L'import écrit les clés
   actuelles du modèle (`relMat@url`, `analyUnit`, `dataAppr`).

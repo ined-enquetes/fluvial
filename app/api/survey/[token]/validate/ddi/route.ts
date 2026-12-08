@@ -3,6 +3,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import adminsData from '@/data/admins.json';
 import { generateDdiCodebook } from '@/lib/ddi';
+import { enrichDdiData } from '@/lib/ddiControlledVocabularies';
 import {
   CmvError,
   isCmvCodebookVersion,
@@ -73,14 +74,14 @@ export async function GET(
       );
     }
 
-    const xml = generateDdiCodebook(
-      responsesData as Record<string, unknown>,
-      {
-        version,
-        fallbackTitle: instance.name,
-        lang: questionnaireLanguage(instance.questionnaire),
-      }
-    );
+    const responses = responsesData as Record<string, unknown>;
+    const vocabulary = await enrichDdiData(responses);
+    const xml = generateDdiCodebook(responses, {
+      version,
+      fallbackTitle: instance.name,
+      lang: questionnaireLanguage(instance.questionnaire),
+      vocabulary,
+    });
     const result = await validateCodebookWithCmv(xml, version);
 
     return NextResponse.json(result, {
