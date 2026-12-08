@@ -25,6 +25,19 @@ WORKDIR /app
 
 ENV NODE_ENV=production
 
+# Supprime les gestionnaires de paquets du runtime : l'application standalone
+# n'en a pas besoin (demarrage via `node server.js`). Cela reduit la surface
+# d'attaque et evite notamment que Trivy detecte cross-spawn 7.0.6, embarque
+# par npm 10.x dans l'image de base (CVE-2026-137199).
+RUN rm -rf /usr/local/lib/node_modules/npm \
+           /usr/local/lib/node_modules/corepack \
+           /usr/local/bin/npm \
+           /usr/local/bin/npx \
+           /usr/local/bin/corepack \
+           /usr/local/bin/yarn \
+           /usr/local/bin/yarnpkg \
+           /opt/yarn-*
+
 # Cree un utilisateur non-root dedie (uid 1001)
 RUN addgroup --system --gid 1001 nodejs && \
     adduser --system --uid 1001 nextjs
